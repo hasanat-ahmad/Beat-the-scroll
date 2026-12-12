@@ -11,7 +11,7 @@ competition at COMSATS Abbottabad.
 
 | Area | What it does | Status |
 |---|---|---|
-| Focus timer | 25, 45 or 60 minute sessions with start, pause, resume and cancel | Built |
+| Focus timer | Sessions from 1 minute to 2 hours, set with hours and minutes sliders; start, pause, resume and cancel | Built |
 | Dashboard | Today's minutes against the daily goal, sessions today, lifetime points, first-session badge, editable goal | Built |
 | Accounts | Email and password or Google sign-in, registration, sign-out | Built |
 | Nearby places | Libraries, study centres and cafés near you, sorted by distance, with search and category filters | Built |
@@ -48,8 +48,13 @@ No service-account keys are committed, and none are needed to run the app.
 
 Nearby places come from [OpenStreetMap](https://www.openstreetmap.org/copyright)
 through an Overpass API instance. No API key is needed. The app sends the
-device's coordinates and searches within 3 km; distances are straight-line
+device's coordinates and searches within 3 km, widening to 10 km and then
+25 km until it finds at least 10 places. Distances are straight-line
 estimates.
+
+The last results for each filter are saved on the device. Without a
+connection, the app shows them with the time of that search, and recomputes
+distances when the phone can still get a GPS fix.
 
 The default endpoint is [Dresel Systems Overpass for Asia](https://ovp.dresel.systems/turbo/),
 which covers Pakistan. To use another approved Overpass instance:
@@ -152,6 +157,9 @@ validation and the places list. Backend tests use an in-memory stand-in
   running time saved with a session is calculated by the app. The server's
   clock check stops a session finishing early, but a modified app could hide
   pauses. Server functions would close this gap.
+- **Session length.** Sessions run from 1 minute to 2 hours; the backend
+  rejects anything outside that. (The team plan proposed fixed 25, 45 and
+  60 minute choices; this was changed to sliders.)
 - **Android only.** Firebase is configured for Android, and the APK is the
   target build.
 

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/models/place.dart';
 import 'location_service.dart';
+import 'places_cache.dart';
 import 'place_details_screen.dart';
 import 'places_service.dart';
 
@@ -14,12 +15,16 @@ class NearbyPlacesScreen extends StatefulWidget {
     this.reviewBuilder,
     this.locate = currentCoordinates,
     this.placesService,
+    this.cache = const PlacesCache(),
   });
 
   final PlaceFavourites? favourites;
   final Widget Function(String placeId)? reviewBuilder;
   final Future<Coordinates> Function() locate;
   final PlacesService? placesService;
+
+  /// Last results kept on the device, shown when offline.
+  final PlacesCache cache;
 
   @override
   State<NearbyPlacesScreen> createState() => _NearbyPlacesScreenState();
@@ -38,6 +43,11 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
   LocationAction? _locationAction;
   bool _loading = true;
   int _request = 0;
+  int _radius = PlacesService.radiusMeters;
+
+  /// Set while showing saved results instead of a live search.
+  DateTime? _cachedAt;
+  String? _cacheReason;
 
   @override
   void initState() {
@@ -62,24 +72,73 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
       _loading = true;
     });
 
+    Coordinates? position;
     try {
-      final position = _position ?? await _resolvePosition();
+      position = _position ?? await _resolvePosition();
       if (!mounted || request != _request) return;
       _position = position;
 
-      final places = await _service.nearby(position, category);
+      final search = await _service.search(position, category);
       if (!mounted || request != _request) return;
       setState(() {
-        _places = places;
+        _places = search.places;
+        _radius = search.radiusMeters;
+        _cachedAt = null;
+        _cacheReason = null;
         _loading = false;
       });
+      _saveToCache(category, search);
     } on LocationFailure catch (error) {
+      // Permission problems need the user's action, so show them as errors.
+      if (error.action == null &&
+          await _showCached(request, category, null, error.message)) {
+        return;
+      }
       _showError(request, error.message, error.action);
     } on PlacesFailure catch (error) {
+      if (await _showCached(request, category, position, error.message)) {
+        return;
+      }
       _showError(request, error.message);
     } catch (_) {
       _showError(request, 'Could not load nearby places. Try again.');
     }
+  }
+
+  Future<void> _saveToCache(PlaceCategory? category, PlacesSearch search) async {
+    try {
+      await widget.cache.save(category, search);
+    } catch (_) {
+      // Saving is best effort; the live results are already on screen.
+    }
+  }
+
+  /// Shows the last saved results, with distances from [origin] when the
+  /// device knows where it is. Returns false if nothing is saved.
+  Future<bool> _showCached(
+    int request,
+    PlaceCategory? category,
+    Coordinates? origin,
+    String reason,
+  ) async {
+    CachedPlaces? cached;
+    try {
+      cached = await widget.cache.load(category);
+    } catch (_) {
+      return false;
+    }
+    if (!mounted || request != _request) return true;
+    if (cached == null) return false;
+    final shown = origin == null ? cached : cached.from(origin);
+    setState(() {
+      _places = shown.places;
+      _radius = shown.radiusMeters;
+      _cachedAt = shown.savedAt;
+      _cacheReason = reason;
+      _error = null;
+      _loading = false;
+    });
+    return true;
   }
 
   Future<Coordinates> _resolvePosition() async {
@@ -226,7 +285,7 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
           (place.address?.toLowerCase().contains(_search) ?? false);
     }).toList();
 
-    return RefreshIndicator(
+    final list = RefreshIndicator(
       onRefresh: () => _load(refreshLocation: true),
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -238,7 +297,8 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
               padding: const EdgeInsets.all(24),
               child: Text(
                 _places.isEmpty
-                    ? 'No places found within 3 km for this category.'
+                    ? 'No places found within ${_km(_radius)} for this '
+                        'category.'
                     : 'No places match your search.',
                 textAlign: TextAlign.center,
               ),
@@ -272,5 +332,54 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
         },
       ),
     );
+
+    final cachedAt = _cachedAt;
+    if (cachedAt == null) return list;
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: theme.colorScheme.surfaceContainerHighest,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.cloud_off_outlined,
+                  size: 20,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    '${_cacheReason ?? 'Offline.'} Showing your last search '
+                    'from ${_when(cachedAt)}.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(child: list),
+      ],
+    );
+  }
+
+  static String _km(int meters) => '${meters ~/ 1000} km';
+
+  static String _when(DateTime t) {
+    final now = DateTime.now();
+    final time = '${t.hour.toString().padLeft(2, '0')}:'
+        '${t.minute.toString().padLeft(2, '0')}';
+    if (t.year == now.year && t.month == now.month && t.day == now.day) {
+      return 'today at $time';
+    }
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return '${t.day} ${months[t.month - 1]} at $time';
   }
 }

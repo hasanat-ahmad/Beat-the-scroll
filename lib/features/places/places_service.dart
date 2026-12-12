@@ -9,6 +9,9 @@ import 'location_service.dart';
 
 typedef NearbyPlace = ({Place place, double distanceMeters});
 
+/// Places found, and how far the search had to reach to find them.
+typedef PlacesSearch = ({List<NearbyPlace> places, int radiusMeters});
+
 class PlacesFailure implements Exception {
   const PlacesFailure(this.message);
 
@@ -30,6 +33,11 @@ class PlacesService {
   final Uri _endpoint;
   static const radiusMeters = 3000;
 
+  /// The search widens through these radii until it finds [enoughResults],
+  /// so a small town gets city-wide results and a big city stays nearby.
+  static const searchRadii = [3000, 10000, 25000];
+  static const enoughResults = 10;
+
   static const _selectors = {
     PlaceCategory.library: ['["amenity"="library"]'],
     PlaceCategory.studyCentre: [
@@ -40,10 +48,25 @@ class PlacesService {
     PlaceCategory.cafe: ['["amenity"="cafe"]'],
   };
 
-  Future<List<NearbyPlace>> nearby(
+  /// Searches nearby first, then further out while results are scarce.
+  Future<PlacesSearch> search(
     Coordinates origin,
     PlaceCategory? category,
   ) async {
+    var places = <NearbyPlace>[];
+    var radius = searchRadii.first;
+    for (radius in searchRadii) {
+      places = await nearby(origin, category, radiusMeters: radius);
+      if (places.length >= enoughResults) break;
+    }
+    return (places: places, radiusMeters: radius);
+  }
+
+  Future<List<NearbyPlace>> nearby(
+    Coordinates origin,
+    PlaceCategory? category, {
+    int radiusMeters = PlacesService.radiusMeters,
+  }) async {
     final categories = category == null ? PlaceCategory.values : [category];
     final around =
         '(around:$radiusMeters,${origin.latitude},${origin.longitude})';
@@ -51,7 +74,7 @@ class PlacesService {
       for (final category in categories)
         for (final selector in _selectors[category]!) 'nwr$around$selector;',
     ].join();
-    final query = '[out:json][timeout:18];($statements);out center;';
+    final query = '[out:json][timeout:25];($statements);out center;';
     final request = _endpoint.replace(
       queryParameters: {..._endpoint.queryParameters, 'data': query},
     );
@@ -66,7 +89,7 @@ class PlacesService {
                   'BeatTheScroll/1.0 (+https://github.com/hasanat-ahmad/Hackathon)',
             },
           )
-          .timeout(const Duration(seconds: 22));
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 429) {
         throw const PlacesFailure(

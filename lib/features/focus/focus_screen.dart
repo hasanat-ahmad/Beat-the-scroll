@@ -47,30 +47,18 @@ class _FocusBody extends StatelessWidget {
             children: [
               // The length can only be chosen before a session starts; after
               // that, say which length is underway.
-              SizedBox(
-                height: 48,
-                child: phase == FocusPhase.idle
-                    ? SegmentedButton<Duration>(
-                        segments: [
-                          for (final d in FocusController.durations)
-                            ButtonSegment(
-                              value: d,
-                              label: Text('${d.inMinutes} min'),
-                            ),
-                        ],
-                        selected: {focus.selected},
-                        showSelectedIcon: false,
-                        onSelectionChanged: focus.busy
-                            ? null
-                            : (s) => focus.select(s.first),
-                      )
-                    : Center(
-                        child: Text(
-                          '${timer.planned.inMinutes}-minute session',
-                          style: theme.textTheme.titleMedium,
-                        ),
-                      ),
-              ),
+              if (phase == FocusPhase.idle)
+                _DurationPicker(focus: focus)
+              else
+                SizedBox(
+                  height: 48,
+                  child: Center(
+                    child: Text(
+                      '${formatLength(timer.planned)} session',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                ),
               const SizedBox(height: Space.xxl),
               Semantics(
                 label: '${_spoken(showing)} remaining',
@@ -132,16 +120,18 @@ class _FocusBody extends StatelessWidget {
   static String _clock(Duration d) {
     // Round up so the display never shows 00:00 while time remains.
     final total = (d.inMilliseconds / 1000).ceil();
-    final m = (total ~/ 60).toString().padLeft(2, '0');
+    final h = total ~/ 3600;
+    final m = (total % 3600 ~/ 60).toString().padLeft(2, '0');
     final s = (total % 60).toString().padLeft(2, '0');
-    return '$m:$s';
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
   static String _spoken(Duration d) {
     final total = (d.inMilliseconds / 1000).ceil();
-    final m = total ~/ 60;
+    final h = total ~/ 3600;
+    final m = total % 3600 ~/ 60;
     final s = total % 60;
-    return '$m minutes $s seconds';
+    return '${h > 0 ? '$h hours ' : ''}$m minutes $s seconds';
   }
 }
 
@@ -185,8 +175,12 @@ class _Actions extends StatelessWidget {
 
     return switch (focus.phase) {
       FocusPhase.idle => FilledButton(
-          onPressed: enabled(focus.start),
-          child: Text('Start ${focus.selected.inMinutes}-minute session'),
+          onPressed: focus.selectionValid ? enabled(focus.start) : null,
+          child: Text(
+            focus.selectionValid
+                ? 'Start ${formatLength(focus.selected)} session'
+                : 'Start session',
+          ),
         ),
       FocusPhase.running => _Pair(
           secondary: OutlinedButton(
@@ -219,6 +213,120 @@ class _Actions extends StatelessWidget {
           child: const Text('Start another session'),
         ),
     };
+  }
+}
+
+/// "25 min", "1 h", "1 h 30 min".
+String formatLength(Duration d) {
+  final h = d.inHours;
+  final m = d.inMinutes % 60;
+  if (h == 0) return '$m min';
+  return m == 0 ? '$h h' : '$h h $m min';
+}
+
+/// Two sliders, hours and minutes, for the session length.
+class _DurationPicker extends StatelessWidget {
+  const _DurationPicker({required this.focus});
+
+  final FocusController focus;
+
+  static const _maxHours = 2;
+  static const _maxMinutes = 60;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final total = focus.selected.inMinutes;
+    final hours = focus.selectedHours;
+    final minutes = focus.selectedMinutes;
+    final enabled = !focus.busy;
+
+    void set(int h, int m) => focus.setLength(hours: h, minutes: m);
+
+    String? hint;
+    if (total < FocusController.minDuration.inMinutes) {
+      hint = 'Choose at least 1 minute.';
+    } else if (focus.selected > FocusController.maxDuration) {
+      hint = 'Sessions can be up to 2 hours.';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SliderRow(
+          label: 'Hours',
+          value: hours,
+          max: _maxHours,
+          onChanged: enabled ? (h) => set(h, minutes) : null,
+        ),
+        _SliderRow(
+          label: 'Minutes',
+          value: minutes,
+          max: _maxMinutes,
+          onChanged: enabled ? (m) => set(hours, m) : null,
+        ),
+        SizedBox(
+          height: 20,
+          child: hint == null
+              ? null
+              : Text(
+                  hint,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SliderRow extends StatelessWidget {
+  const _SliderRow({
+    required this.label,
+    required this.value,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final String label;
+  final int value;
+  final int max;
+  final ValueChanged<int>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        SizedBox(
+          width: 72,
+          child: Text(label, style: theme.textTheme.bodyMedium),
+        ),
+        Expanded(
+          child: Slider(
+            value: value.toDouble(),
+            max: max.toDouble(),
+            divisions: max,
+            label: '$value',
+            semanticFormatterCallback: (v) => '${v.round()} $label',
+            onChanged:
+                onChanged == null ? null : (v) => onChanged!(v.round()),
+          ),
+        ),
+        SizedBox(
+          width: 32,
+          child: Text(
+            '$value',
+            textAlign: TextAlign.end,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontFeatures: tabularFigures,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 

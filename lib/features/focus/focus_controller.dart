@@ -15,16 +15,17 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   FocusController(this._sessions, {Duration Function()? monotonicClock})
       : timer = FocusTimer(monotonicClock ?? _stopwatchClock());
 
-  static const durations = [
-    Duration(minutes: 25),
-    Duration(minutes: 45),
-    Duration(minutes: 60),
-  ];
+  /// Session length limits. The backend accepts 1 minute to 2 hours.
+  static const minDuration = Duration(minutes: 1);
+  static const maxDuration = Duration(hours: 2);
+  static const defaultDuration = Duration(minutes: 25);
 
   final SessionRepository _sessions;
   final FocusTimer timer;
 
-  Duration _selected = durations.first;
+  // Kept as the two slider values, so 60 on the minutes slider stays 60.
+  int _hours = defaultDuration.inHours;
+  int _minutes = defaultDuration.inMinutes % 60;
   String? _sessionId;
   Timer? _ticker;
   bool _busy = false;
@@ -34,7 +35,13 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   String? _notice;
   int? _awardedPoints;
 
-  Duration get selected => _selected;
+  int get selectedHours => _hours;
+  int get selectedMinutes => _minutes;
+  Duration get selected => Duration(minutes: _hours * 60 + _minutes);
+
+  /// Whether [selected] is a length the backend will accept.
+  bool get selectionValid =>
+      selected >= minDuration && selected <= maxDuration;
   FocusPhase get phase => timer.phase;
 
   /// A request is in flight: buttons are disabled.
@@ -65,7 +72,8 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       if (active != null) {
         _sessionId = active.sessionId;
         final planned = Duration(seconds: active.durationSeconds);
-        _selected = planned;
+        _hours = planned.inHours;
+        _minutes = planned.inMinutes % 60;
         if (active.state == ActiveSessionState.paused) {
           timer.restorePaused(
             planned: planned,
@@ -88,17 +96,19 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void select(Duration duration) {
+  /// Sets the session length from the hours and minutes sliders.
+  void setLength({required int hours, required int minutes}) {
     if (timer.phase != FocusPhase.idle || _busy) return;
-    _selected = duration;
+    _hours = hours;
+    _minutes = minutes;
     _notify();
   }
 
   Future<void> start() async {
-    if (timer.phase != FocusPhase.idle) return;
+    if (timer.phase != FocusPhase.idle || !selectionValid) return;
     await _run(() async {
-      _sessionId = await _sessions.startSession(_selected);
-      timer.start(_selected);
+      _sessionId = await _sessions.startSession(selected);
+      timer.start(selected);
       _startTicker();
     }, failure: "Couldn't start the session. Check your connection and try again.");
   }
