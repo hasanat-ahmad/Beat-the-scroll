@@ -16,6 +16,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _loading = false;
+  bool _googleLoading = false;
   String? _error;
 
   @override
@@ -26,7 +27,9 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
-    if (_loading || !_formKey.currentState!.validate()) return;
+    if (_loading || _googleLoading || !_formKey.currentState!.validate()) {
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -41,6 +44,20 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = result.error;
     });
     // On success the AuthGate swaps this screen automatically.
+  }
+
+  Future<void> _submitGoogle() async {
+    if (_loading || _googleLoading) return;
+    setState(() {
+      _googleLoading = true;
+      _error = null;
+    });
+    final result = await AuthRepository.instance.signInWithGoogle();
+    if (!mounted) return;
+    setState(() {
+      _googleLoading = false;
+      _error = result.error;
+    });
   }
 
   @override
@@ -113,9 +130,50 @@ class _LoginScreenState extends State<LoginScreen> {
                             )
                           : const Text('Sign in'),
                     ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        const Expanded(child: Divider()),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Text(
+                            'or',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        const Expanded(child: Divider()),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton(
+                      onPressed: _googleLoading ? null : _submitGoogle,
+                      child: _googleLoading
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  'G',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 18,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text('Continue with Google'),
+                              ],
+                            ),
+                    ),
                     const SizedBox(height: 8),
                     TextButton(
-                      onPressed: _loading
+                      onPressed: (_loading || _googleLoading)
                           ? null
                           : () => Navigator.of(context).push(
                                 MaterialPageRoute(

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../models/app_user.dart';
 
@@ -66,7 +67,45 @@ class AuthRepository {
     }
   }
 
-  Future<void> signOut() => _auth.signOut();
+  Future<void> signOut() async {
+    try {
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {
+      // Not signed in with Google; ignore.
+    }
+    await _auth.signOut();
+  }
+
+  static bool _googleInitialized = false;
+
+  /// Google sign-in. On Android the OAuth client comes from
+  /// google-services.json, so no client ID is needed here.
+  Future<AuthResult> signInWithGoogle() async {
+    try {
+      if (!_googleInitialized) {
+        await GoogleSignIn.instance.initialize();
+        _googleInitialized = true;
+      }
+      final googleUser = await GoogleSignIn.instance.authenticate();
+      final idToken = googleUser.authentication.idToken;
+      if (idToken == null) {
+        return const AuthResult.failure(
+          'Google sign-in failed: no ID token returned.',
+        );
+      }
+      final credential = GoogleAuthProvider.credential(idToken: idToken);
+      final cred = await _auth.signInWithCredential(credential);
+      await _ensureProfile(cred.user!);
+      return AuthResult.success(cred.user);
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) {
+        return const AuthResult.failure('Google sign-in was cancelled.');
+      }
+      return AuthResult.failure('Google sign-in failed (${e.code.name}).');
+    } on FirebaseAuthException catch (e) {
+      return AuthResult.failure(authErrorMessage(e));
+    }
+  }
 
   /// Creates the profile document on first sign-in without resetting points.
   Future<void> _ensureProfile(User user, {String? displayName}) async {
