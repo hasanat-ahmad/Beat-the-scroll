@@ -43,3 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Firebase service account keys (never commit these)
+*-firebase-adminsdk-*.json
+firebase-admin-key.json

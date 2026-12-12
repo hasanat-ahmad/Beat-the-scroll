@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "766728060928",
+    "project_id": "hackathon-39a09",
+    "storage_bucket": "hackathon-39a09.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:766728060928:android:24152684f7c970f75698e5",
+        "android_client_info": {
+          "package_name": "com.example.hackathon"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD35iFa51618cQGcgY-1B4JfnZRr53hAB8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
