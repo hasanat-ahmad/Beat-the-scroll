@@ -99,7 +99,10 @@ service cloud.firestore {
             (request.resource.data.status == 'completed'
               && request.resource.data.runningSeconds >= request.resource.data.durationSeconds
               && request.resource.data.awardedPoints == request.resource.data.durationSeconds / 60
-              && request.resource.data.completedAt == request.time)
+              && request.resource.data.completedAt == request.time
+              // Server wall-clock gate: request.time is the server's clock, so
+              // setting the phone clock ahead cannot complete a session early.
+              && request.time >= resource.data.startedAt + duration.value(request.resource.data.durationSeconds, 's'))
             ||
             // Cancelled: never any points.
             (request.resource.data.status == 'cancelled'

@@ -132,6 +132,16 @@ class SessionRepository {
   /// The transaction re-reads the session status, so double taps or replayed
   /// requests can never award the same session twice.
   Future<StudySession> completeSession(String sessionId) async {
+    // Fast idempotent path: a retried completion (e.g. lost reply) returns the
+    // stored award instead of failing.
+    final pre = await _sessions.doc(sessionId).get();
+    if (!pre.exists) throw SessionException('Session not found.');
+    final preSession = StudySession.fromDoc(pre);
+    if (preSession.status == SessionStatus.completed) return preSession;
+    if (preSession.status == SessionStatus.cancelled) {
+      throw SessionException('This session was cancelled.');
+    }
+
     late int awarded;
     await _db.runTransaction((tx) async {
       final sessionRef = _sessions.doc(sessionId);
@@ -140,8 +150,10 @@ class SessionRepository {
 
       final data = session.data()!;
       final status = data['status'] as String?;
-      if (status == 'completed' || status == 'cancelled') {
-        throw SessionException('This session is already finished.');
+      // Idempotent inside the transaction too (race with a concurrent call).
+      if (status == 'completed') return;
+      if (status == 'cancelled') {
+        throw SessionException('This session was cancelled.');
       }
 
       final planned = (data['durationSeconds'] as num?)?.toInt() ?? 0;
@@ -160,16 +172,13 @@ class SessionRepository {
         total += elapsed < 0 ? 0 : elapsed;
       }
 
-      // Cancel anything below the planned duration instead of awarding.
+      // Never cancel on a short count: the phone clock may simply run behind
+      // the server clock, and cancelling would discard a real session. Keep it
+      // running so the user can retry; only an explicit cancel ends it.
       if (total < planned) {
-        tx.update(sessionRef, {
-          'status': 'cancelled',
-          'runningSeconds': total,
-          'completedAt': FieldValue.serverTimestamp(),
-        });
-        tx.delete(_activeRef);
         throw SessionException(
-          'Session ended early (${total}s of ${planned}s). No points awarded.',
+          'Session has not reached its planned duration yet '
+          '(${total}s of ${planned}s). Keep it running and try again.',
         );
       }
 
