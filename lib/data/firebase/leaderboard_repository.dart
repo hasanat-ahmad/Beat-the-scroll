@@ -76,6 +76,24 @@ class LeaderboardRepository {
     return (above.count ?? 0) + 1;
   }
 
+  /// The leaderboard as last seen on this phone, for offline use.
+  Future<List<LeaderboardRow>> cachedTop({int limit = 50}) async {
+    final snap = await _board
+        .orderBy('totalPoints', descending: true)
+        .limit(limit)
+        .get(const GetOptions(source: Source.cache));
+    return snap.docs.map(LeaderboardRow.fromDoc).toList();
+  }
+
+  /// Completed sessions saved on this phone, for offline use.
+  Future<int> cachedCompletedSessions() async {
+    final snap = await _profileRef
+        .collection('sessions')
+        .where('status', isEqualTo: 'completed')
+        .get(const GetOptions(source: Source.cache));
+    return snap.size;
+  }
+
   /// Number of people on the leaderboard.
   Future<int> size() async => (await _board.count().get()).count ?? 0;
 

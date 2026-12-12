@@ -11,7 +11,8 @@ competition at COMSATS Abbottabad.
 
 | Area | What it does | Status |
 |---|---|---|
-| Focus timer | Sessions from 1 minute to 2 hours, set with hours and minutes sliders; start, pause, resume and cancel. The screen stays on while a session runs | Built |
+| Focus timer | Sessions from 1 minute to 2 hours: minus and plus buttons in 5-minute steps, presets from 15 minutes to 2 hours, or type an exact length; start, pause, resume and cancel. The screen stays on while a session runs | Built |
+| Works offline | Sessions, goal changes, favourites and reviews are saved on the phone without a connection and upload when it returns; the app shows what's waiting | Built |
 | Dashboard | Today's minutes against the daily goal, sessions today, lifetime points, first-session badge, editable goal | Built |
 | Leaderboard | Everyone's points, highest first, and your own record: rank, points, sessions completed, badge | Built |
 | Accounts | Email and password or Google sign-in, registration, sign-out | Built |
@@ -124,14 +125,31 @@ places screens. Tests swap in an in-memory backend instead.
 | Path | Fields |
 |---|---|
 | `users/{uid}` | displayName, dailyGoalMinutes, totalPoints, createdAt |
-| `users/{uid}/sessions/{sessionId}` | durationSeconds, startedAt, completedAt, runningSeconds, status, awardedPoints |
-| `users/{uid}/private/activeSession` | sessionId, state, lastResumedAt, accumulatedSeconds |
+| `users/{uid}/sessions/{sessionId}` | durationSeconds, startedAt, completedAt, runningSeconds, status, awardedPoints, recordedAt |
 | `users/{uid}/favourites/{placeId}` | name, address, latitude, longitude, category, savedAt |
 | `places/{placeId}/reviews/{uid}` | uid, rating, text, updatedAt |
 | `leaderboard/{uid}` | displayName, totalPoints, updatedAt |
 
-`users/{uid}` also keeps `lastSessionId`, which the rules use to check where
-new points came from.
+`users/{uid}` also keeps `lastSessionId` and `lastSessionEnd`, which the rules
+use to check where new points came from and that sessions don't overlap.
+
+### Offline
+
+The app works without a connection once you have signed in.
+
+- Firestore keeps a copy of your data on the phone. Screens read from it, and
+  writes go to it first and upload when the phone is back online.
+- The focus timer runs entirely on the phone. A finished session is saved on
+  the phone straight away. If it hasn't reached the server within two
+  seconds, the result says it will upload when you reconnect, and the Today
+  screen shows that sessions are waiting.
+- A session in progress is also kept on the phone, so a paused session
+  survives a restart without a connection.
+- Goal changes, favourites and reviews are saved on the phone the same way.
+- Nearby places show your last search for each filter, and saved addresses.
+- The leaderboard shows the last copy the phone saw.
+- Signing out while sessions are waiting to upload would lose them, so the
+  app warns first.
 
 ### How a focus session earns points
 
@@ -145,25 +163,26 @@ new points came from.
 - If the app is closed while a session is running, that session is cancelled
   on the next launch. A paused session is restored as paused. Nothing is
   awarded automatically.
-- Points are shown only after the backend confirms the session. Completing the
-  same session twice credits it once.
-- Only one session can be active per account.
+- A session is written once, when it ends, together with its points. Writing
+  the same session again is refused, so it can't count twice.
 
-There are no Cloud Functions. The checks run in Firestore transactions
-(`lib/data/firebase/session_repository.dart`) and are enforced by the security
-rules (`firestore.rules`):
+There are no Cloud Functions. The security rules (`firestore.rules`) check
+every session when it uploads, which may be long after it ended:
 
-- A session can be marked complete only when the server's clock shows its
-  planned length has passed since it started, so moving the phone's clock
-  ahead does not help.
-- A completed session's points must equal its planned minutes. A profile's
-  points can only go up together with a session completed in the same
-  transaction, and only by that session's points.
+- A completed session must have run for its full length, and its start and
+  end must be at least that far apart.
+- It can't end after the server's current time (two minutes are allowed for
+  a phone clock that runs fast), and it must have started within the last
+  week.
+- It can't start before the previous completed session ended
+  (`lastSessionEnd`), so sessions on two devices at once, or invented ones,
+  can't overlap. Points can never add up to more than the real time that has
+  passed.
+- A profile's points go up only with a completed session written in the same
+  batch, by exactly that session's points.
 - A leaderboard entry must match its owner's profile, so it can't show
   points the profile doesn't have. Anyone signed in can read names and
   points; nothing else about other users is readable.
-- Starting a session checks the active-session record in the same
-  transaction, so a second device cannot start another.
 - Points and session results can't be written outside these rules.
 
 ### Daily progress
@@ -179,33 +198,49 @@ flutter test
 ```
 
 Unit tests cover the timer states, the day boundary and goal cap, the reward
-rules (exactly-once credit, no early completion, nothing for cancelled
-sessions, one active session), sign-in validation, clock-skew handling and
-places parsing, filtering and sorting, leaderboard ranking and address
-formatting. Widget tests cover navigation, daily-goal
-validation, the leaderboard, keeping the screen on, and the places list.
-Backend tests use an in-memory stand-in (`test/support/fake_backend.dart`).
+rules (exactly-once credit, no overlapping sessions, nothing for cancelled
+sessions), offline saving and uploading on reconnect, restoring a paused
+session after a restart, sign-in validation, places parsing, filtering and
+sorting, leaderboard ranking and address formatting. Widget tests cover
+navigation, the session length picker, daily-goal validation, the
+leaderboard, keeping the screen on, and the places list. Backend tests use an
+in-memory stand-in (`test/support/fake_backend.dart`).
 
-The rules for points and the leaderboard were checked against the Firestore
-emulator: repeated completion, points without a completion, extra points on a
-completion, an inflated leaderboard entry and writes to another user's entry
-are all refused.
+The security rules have their own tests, run against the Firestore emulator:
+
+```bash
+(cd firestore-tests && npm install)
+firebase emulators:exec --only firestore --project demo-bts \
+  "node firestore-tests/rules.test.mjs firestore.rules"
+```
+
+They check that sessions uploaded later in order are accepted, and that
+re-sent uploads, overlapping sessions, sessions ending in the future, sessions
+shorter than their length, extra points, points without a session, inflated
+leaderboard entries and writes to another user's data are refused.
 
 ## Known limitations
 
-- **Needs a connection.** Sign-in, progress, favourites and reviews are stored
-  in Cloud Firestore, and nearby places need the Overpass API.
+- **First sign-in needs a connection.** After that the app works offline.
+  New nearby places and addresses need a connection; without one you see the
+  last search.
+- **Uploads are checked late.** A session saved offline is checked by the
+  rules when it uploads. If it's refused, for example because it overlaps a
+  session from another device, its points disappear from the phone, and the
+  app says so if it is open.
 - **Attention can't be proven.** The app can tell when it leaves the
   foreground, but not whether the user is studying.
-- **Paused time is counted on the phone.** Without Cloud Functions, the
-  running time saved with a session is calculated by the app. The server's
-  clock check stops a session finishing early, but a modified app could hide
-  pauses. Server functions would close this gap.
+- **Session times come from the phone.** To work offline, the timer and the
+  session's start and end are measured by the app. The rules stop sessions
+  overlapping, ending in the future or totalling more than the real time
+  that has passed, but a modified app could still claim time that wasn't
+  spent studying. Server functions could narrow this gap, but not while
+  offline.
 - **Leaderboard names are public.** Other users see your display name and
   points.
 - **Session length.** Sessions run from 1 minute to 2 hours; the backend
   rejects anything outside that. (The team plan proposed fixed 25, 45 and
-  60 minute choices; this was changed to sliders.)
+  60 minute choices; these are now presets alongside free choice.)
 - **Android only.** Firebase is configured for Android, and the APK is the
   target build.
 

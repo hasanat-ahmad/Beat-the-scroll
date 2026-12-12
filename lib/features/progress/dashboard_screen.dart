@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -25,11 +27,27 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   late Stream<UserProfile> _profile;
   late Stream<List<FocusSession>> _sessions;
+  StreamSubscription<bool>? _pendingSub;
+
+  /// Some sessions are saved on the phone and not uploaded yet.
+  bool _pending = false;
 
   @override
   void initState() {
     super.initState();
     _subscribe();
+    _pendingSub = context
+        .read<SessionRepository>()
+        .watchPendingUploads()
+        .listen((pending) {
+      if (mounted && pending != _pending) setState(() => _pending = pending);
+    }, onError: (Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _pendingSub?.cancel();
+    super.dispose();
   }
 
   void _subscribe() {
@@ -53,9 +71,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
-        content: const Text(
-          'Your progress is saved to your account. A session in progress '
-          'is paused.',
+        content: Text(
+          _pending
+              ? "Some sessions haven't uploaded yet because you're offline. "
+                  'If you sign out now, they will be lost. Reconnect first '
+                  'to keep them.'
+              : 'Your progress is saved to your account. A session in '
+                  'progress is paused.',
         ),
         actions: [
           TextButton(
@@ -71,7 +93,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
     if (signOut != true) return;
     try {
-      await focus.pause();
+      focus.pause();
       await auth.signOut();
     } catch (_) {
       messenger.showSnackBar(
@@ -112,6 +134,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               return _DashboardBody(
                 profile: profile,
                 progress: progress,
+                pendingUploads: _pending,
                 onStartFocus: widget.onStartFocus,
                 onSignOut: _confirmSignOut,
               );
@@ -127,12 +150,14 @@ class _DashboardBody extends StatelessWidget {
   const _DashboardBody({
     required this.profile,
     required this.progress,
+    required this.pendingUploads,
     required this.onStartFocus,
     required this.onSignOut,
   });
 
   final UserProfile profile;
   final DailyProgress progress;
+  final bool pendingUploads;
   final VoidCallback onStartFocus;
   final VoidCallback onSignOut;
 
@@ -239,6 +264,24 @@ class _DashboardBody extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (pendingUploads) ...[
+                      const SizedBox(height: Space.lg),
+                      Row(
+                        children: [
+                          Icon(Icons.cloud_upload_outlined,
+                              size: 18, color: muted),
+                          const SizedBox(width: Space.sm),
+                          Expanded(
+                            child: Text(
+                              "Offline. Sessions are saved on this phone and "
+                              'upload when you reconnect.',
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: muted),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: Space.xl),
                     const Divider(),
                     _BadgeRow(earned: progress.hasFirstSession),

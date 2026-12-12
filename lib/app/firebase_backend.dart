@@ -46,9 +46,11 @@ class FirebaseProfileRepository implements ProfileRepository {
         ),
       );
 
+  /// Saved on the phone at once; uploaded when online.
   @override
-  Future<void> setDailyGoal(int minutes) =>
-      UserRepository.instance.setDailyGoal(minutes);
+  Future<void> setDailyGoal(int minutes) async {
+    _offline(UserRepository.instance.setDailyGoal(minutes));
+  }
 }
 
 class FirebaseSessionRepository implements SessionRepository {
@@ -57,50 +59,26 @@ class FirebaseSessionRepository implements SessionRepository {
   fb.SessionRepository get _repo => fb.SessionRepository.instance;
 
   @override
-  Future<String> startSession(Duration duration) =>
-      _repo.beginSession(duration.inSeconds);
+  String newSessionId() => _repo.newSessionId();
 
   @override
-  Future<void> pauseSession(String sessionId) => _repo.markPaused(sessionId);
-
-  @override
-  Future<void> resumeSession(String sessionId) => _repo.markResumed(sessionId);
-
-  /// Danial's completion is idempotent: a repeat returns the stored award.
-  @override
-  Future<int> completeSession(String sessionId) =>
-      _repo.completeForPoints(sessionId);
-
-  @override
-  Future<void> cancelSession(String sessionId) =>
-      _repo.cancelSession(sessionId);
+  Future<void> saveSession(SessionResult r) => _repo.saveSession(
+        fb.SessionResult(
+          id: r.id,
+          durationSeconds: r.planned.inSeconds,
+          runningSeconds: r.running.inSeconds,
+          startedAt: r.startedAt,
+          completedAt: r.completedAt,
+          completed: r.completed,
+        ),
+      );
 
   @override
   Stream<List<FocusSession>> watchSessions() =>
       _repo.watchSessions().map((list) => list.map(_toFocusSession).toList());
 
   @override
-  Future<ActiveSession?> fetchActiveSession() async {
-    final active = await _repo.getActiveSession();
-    if (active == null) return null;
-
-    final sessions = await _repo.watchSessions().first;
-    final matches = sessions.where((s) => s.id == active.sessionId);
-    final session = matches.isEmpty ? null : matches.first;
-    if (session == null || session.isFinished) {
-      // Stale marker left behind: let the backend clean it up.
-      await _repo.reconcileOnStartup();
-      return null;
-    }
-    return ActiveSession(
-      sessionId: active.sessionId,
-      state: active.state == fb.SessionStatus.paused
-          ? ActiveSessionState.paused
-          : ActiveSessionState.running,
-      durationSeconds: session.durationSeconds,
-      accumulatedSeconds: active.accumulatedSeconds,
-    );
-  }
+  Stream<bool> watchPendingUploads() => _repo.watchPendingUploads();
 
   static FocusSession _toFocusSession(fb.StudySession s) => FocusSession(
         id: s.id,
@@ -142,11 +120,23 @@ class FirebaseLeaderboardRepository implements LeaderboardRepository {
 
   @override
   Future<Achievements> fetchAchievements(int points) async {
-    final results = await Future.wait([
-      _repo.rankFor(points),
-      _repo.size(),
-      _repo.completedSessions(),
-    ]);
+    List<int> results;
+    try {
+      // Counts run on the server; offline they fail or never answer.
+      results = await Future.wait([
+        _repo.rankFor(points),
+        _repo.size(),
+        _repo.completedSessions(),
+      ]).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Offline: work it out from what this phone has seen.
+      final rows = await _repo.cachedTop();
+      results = [
+        rows.where((r) => r.totalPoints > points).length + 1,
+        rows.length,
+        await _repo.cachedCompletedSessions(),
+      ];
+    }
     return Achievements(
       rank: results[0],
       people: results[1],
@@ -164,8 +154,9 @@ class FirebasePlaceFavourites implements PlaceFavourites {
       .watchFavourites()
       .map((list) => list.map(toPlace).toList());
 
+  /// Saved on the phone at once; uploaded when online.
   @override
-  Future<void> saveFavourite(Place place) =>
+  Future<void> saveFavourite(Place place) async => _offline(
       FavouritesRepository.instance.saveFavourite(
         FavouritePlace(
           placeId: place.id,
@@ -175,11 +166,11 @@ class FirebasePlaceFavourites implements PlaceFavourites {
           latitude: place.latitude,
           longitude: place.longitude,
         ),
-      );
+      ));
 
   @override
-  Future<void> removeFavourite(String placeId) =>
-      FavouritesRepository.instance.removeFavourite(placeId);
+  Future<void> removeFavourite(String placeId) async =>
+      _offline(FavouritesRepository.instance.removeFavourite(placeId));
 
   /// Rebuilds a place from what was saved, so details open without a new
   /// places request.
@@ -194,4 +185,11 @@ class FirebasePlaceFavourites implements PlaceFavourites {
           orElse: () => PlaceCategory.studyCentre,
         ),
       );
+}
+
+/// Firestore applies a write to the phone's copy at once and returns its
+/// future only when the server confirms. Screens shouldn't wait for that
+/// offline, so the confirmation is left to complete in the background.
+void _offline(Future<void> write) {
+  write.catchError((Object _) {});
 }

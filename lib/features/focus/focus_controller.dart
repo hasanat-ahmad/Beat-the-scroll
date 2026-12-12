@@ -4,78 +4,90 @@ import 'package:flutter/widgets.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/contracts/contracts.dart';
+import 'active_session_store.dart';
 import 'focus_timer.dart';
 
-/// Connects [FocusTimer] to the backend and to the app lifecycle.
+/// Runs focus sessions on the phone and saves them when they end.
+///
+/// Works offline: starting, pausing and resuming need no connection, and a
+/// finished session is saved on the phone and uploaded when the phone is
+/// online.
 ///
 /// Lifecycle policy (agreed): leaving the app pauses a running session, and
-/// time away does not count. After a restart, a session the backend still
-/// has as running is cancelled, because the time in between can't be trusted;
-/// a paused one is restored. Nothing is ever awarded automatically.
+/// time away does not count. After a restart, a session that was running is
+/// cancelled, because the time in between can't be trusted; a paused one is
+/// restored. Nothing is ever awarded automatically.
 ///
 /// While a session runs the screen is kept on, so the phone's screen timeout
 /// does not lock it and pause the session.
 class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   FocusController(
     this._sessions, {
+    required String uid,
+    ActiveSessionStore store = const PrefsActiveSessionStore(),
     Duration Function()? monotonicClock,
+    DateTime Function()? wallClock,
     void Function(bool on)? keepScreenOn,
-  })  : timer = FocusTimer(monotonicClock ?? _stopwatchClock()),
+  })  : _uid = uid,
+        _store = store,
+        timer = FocusTimer(monotonicClock ?? _stopwatchClock()),
+        _wallClock = wallClock ?? DateTime.now,
         _keepScreenOn = keepScreenOn ?? _wakelock;
 
-  /// Times to retry a completion the backend refused (usually because its
-  /// clock is a moment behind the phone's) before asking the user.
-  static const completionRetries = 3;
-  static const retryDelay = Duration(seconds: 2);
-
   /// Session length limits. The backend accepts 1 minute to 2 hours.
-  static const minDuration = Duration(minutes: 1);
-  static const maxDuration = Duration(hours: 2);
-  static const defaultDuration = Duration(minutes: 25);
+  static const minMinutes = 1;
+  static const maxMinutes = 120;
+  static const defaultMinutes = 25;
+
+  /// After this long without the server's confirmation, the result says the
+  /// session is saved on the phone and waiting to upload.
+  static const uploadGrace = Duration(seconds: 2);
 
   final SessionRepository _sessions;
+  final String _uid;
+  final ActiveSessionStore _store;
+  final DateTime Function() _wallClock;
   final FocusTimer timer;
   final void Function(bool on) _keepScreenOn;
-  bool _screenOn = false;
-  int _lastShownSecond = -1;
-  int _retriesLeft = completionRetries;
-  Timer? _retry;
 
-  // Kept as the two slider values, so 60 on the minutes slider stays 60.
-  int _hours = defaultDuration.inHours;
-  int _minutes = defaultDuration.inMinutes % 60;
+  int _minutes = defaultMinutes;
   String? _sessionId;
+  DateTime? _startedAt;
   Timer? _ticker;
-  bool _busy = false;
+  Timer? _graceTimer;
   bool _restoring = true;
   bool _disposed = false;
+  bool _screenOn = false;
+  int _lastShownSecond = -1;
   String? _error;
   String? _notice;
   int? _awardedPoints;
+  bool _uploaded = false;
+  bool _waitingToUpload = false;
 
-  int get selectedHours => _hours;
+  /// The chosen session length.
   int get selectedMinutes => _minutes;
-  Duration get selected => Duration(minutes: _hours * 60 + _minutes);
-
-  /// Whether [selected] is a length the backend will accept.
-  bool get selectionValid =>
-      selected >= minDuration && selected <= maxDuration;
+  Duration get selected => Duration(minutes: _minutes);
   FocusPhase get phase => timer.phase;
 
-  /// A request is in flight: buttons are disabled.
-  bool get busy => _busy;
-
-  /// Checking the backend for a session left over from a previous run.
+  /// Restoring a session left over from a previous run.
   bool get restoring => _restoring;
 
-  /// A failed action, phrased for the user. Cleared by the next action.
+  /// A failure, phrased for the user. Cleared by the next action.
   String? get error => _error;
 
   /// Something the user should know that is not a failure.
   String? get notice => _notice;
 
-  /// Points the backend confirmed for the last completed session.
+  /// Points earned by the last completed session.
   int? get awardedPoints => _awardedPoints;
+
+  /// The server has accepted the last completed session.
+  bool get uploaded => _uploaded;
+
+  /// The last completed session is saved on the phone and has not reached
+  /// the server yet (shown after [uploadGrace]).
+  bool get waitingToUpload => _waitingToUpload;
 
   static void _wakelock(bool on) {
     // Best effort: without it the session still works, the screen may just
@@ -92,129 +104,107 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
     try {
-      final active = await _sessions.fetchActiveSession();
-      if (active != null) {
-        _sessionId = active.sessionId;
-        final planned = Duration(seconds: active.durationSeconds);
-        _hours = planned.inHours;
-        _minutes = planned.inMinutes % 60;
-        if (active.state == ActiveSessionState.paused) {
-          timer.restorePaused(
-            planned: planned,
-            banked: Duration(seconds: active.accumulatedSeconds),
-          );
+      final saved = await _store.load(_uid);
+      if (saved != null) {
+        if (saved.paused) {
+          _sessionId = saved.id;
+          _startedAt = saved.startedAt;
+          _minutes = saved.planned.inMinutes;
+          timer.restorePaused(planned: saved.planned, banked: saved.banked);
           _notice = 'Your session is paused where you left it.';
         } else {
-          await _sessions.cancelSession(active.sessionId);
-          _sessionId = null;
+          _save(_result(saved.id, saved.planned, saved.banked,
+              saved.startedAt, completed: false));
+          await _store.clear(_uid);
           _notice = 'Your last session was interrupted when the app closed, '
               'so it was cancelled. It earned no points.';
         }
       }
     } catch (_) {
-      _error = "Couldn't check for an unfinished session. "
-          'Check your connection and try again.';
+      // Nothing saved, or storage unavailable: start fresh.
     } finally {
       _restoring = false;
       _notify();
     }
   }
 
-  /// Sets the session length from the hours and minutes sliders.
-  void setLength({required int hours, required int minutes}) {
-    if (timer.phase != FocusPhase.idle || _busy) return;
-    _hours = hours;
-    _minutes = minutes;
+  /// Sets the session length, kept within 1 minute to 2 hours.
+  void setMinutes(int minutes) {
+    if (timer.phase != FocusPhase.idle) return;
+    _minutes = minutes.clamp(minMinutes, maxMinutes);
     _notify();
   }
 
-  Future<void> start() async {
-    if (timer.phase != FocusPhase.idle || !selectionValid) return;
-    _retriesLeft = completionRetries;
-    await _run(() async {
-      _sessionId = await _sessions.startSession(selected);
-      timer.start(selected);
-      _startTicker();
-    }, failure: "Couldn't start the session. Check your connection and try again.");
+  void start() {
+    if (timer.phase != FocusPhase.idle) return;
+    _error = null;
+    _notice = null;
+    _sessionId = _sessions.newSessionId();
+    _startedAt = _wallClock().toUtc();
+    timer.start(selected);
+    _persist();
+    _startTicker();
+    _notify();
   }
 
-  Future<void> pause({bool leftApp = false}) async {
-    final id = _sessionId;
-    if (id == null || timer.phase != FocusPhase.running) return;
-    // Stop the clock immediately; time away must not count even if the
-    // request is slow.
+  void pause({bool leftApp = false}) {
+    if (timer.phase != FocusPhase.running) return;
     timer.pause();
     _stopTicker();
-    if (leftApp) _notice = 'Paused because you left the app.';
-    await _run(
-      () => _sessions.pauseSession(id),
-      failure: "Couldn't save the pause. Your timer is stopped; "
-          'resume when you are back online.',
-    );
+    _notice = leftApp ? 'Paused because you left the app.' : null;
+    _persist();
+    _notify();
   }
 
-  Future<void> resume() async {
-    final id = _sessionId;
-    if (id == null || timer.phase != FocusPhase.paused) return;
-    await _run(() async {
-      await _sessions.resumeSession(id);
-      timer.resume();
-      _notice = null;
-      _startTicker();
-    }, failure: "Couldn't resume the session. Check your connection and try again.");
+  void resume() {
+    if (timer.phase != FocusPhase.paused) return;
+    timer.resume();
+    _notice = null;
+    _persist();
+    _startTicker();
+    _notify();
   }
 
-  Future<void> cancel() async {
+  void cancel() {
     final id = _sessionId;
-    if (id == null || !timer.isActive) return;
-    await _run(() async {
-      await _sessions.cancelSession(id);
-      _stopTicker();
-      timer.cancel();
-      _sessionId = null;
-      _notice = null;
-    }, failure: "Couldn't cancel the session. Check your connection and try again.");
+    final startedAt = _startedAt;
+    if (id == null || startedAt == null || !timer.isActive) return;
+    _stopTicker();
+    timer.cancel();
+    _save(_result(id, timer.planned, timer.elapsed, startedAt,
+        completed: false));
+    _notice = null;
+    _finish();
   }
 
-  /// Asks the backend to confirm a due session. Safe to call again after a
-  /// failure: the backend credits each session once.
-  Future<void> confirmCompletion() async {
+  void _complete() {
     final id = _sessionId;
-    // While another request is in flight, leave the timer running; the next
-    // tick tries again.
-    if (id == null || _busy) return;
-    if (timer.phase == FocusPhase.running) {
-      if (!timer.isDue) return;
-      _stopTicker();
-      timer.markCompleting();
-    }
-    if (timer.phase != FocusPhase.completing) return;
-    var failed = false;
-    await _run(() async {
-      try {
-        _awardedPoints = await _sessions.completeSession(id);
-      } catch (_) {
-        failed = true;
-        rethrow;
+    final startedAt = _startedAt;
+    if (id == null || startedAt == null || !timer.isDue) return;
+    _stopTicker();
+    timer.markCompleting();
+    final result = _result(id, timer.planned, timer.planned, startedAt,
+        completed: true);
+    _awardedPoints = result.points;
+    _uploaded = false;
+    _waitingToUpload = false;
+    _graceTimer?.cancel();
+    _graceTimer = Timer(uploadGrace, () {
+      if (!_uploaded) {
+        _waitingToUpload = true;
+        _notify();
       }
-      timer.markCompleted();
-      _sessionId = null;
-      _notice = null;
-    }, failure: "Couldn't confirm your session, so no points yet. "
-        'Check your connection and try again.');
-    // The backend's clock can be a moment behind; try again quietly before
-    // asking the user to.
-    if (failed && _retriesLeft > 0 && !_disposed) {
-      _retriesLeft--;
-      _error = null;
-      _notice = 'Confirming your session…';
-      _notify();
-      _retry?.cancel();
-      _retry = Timer(retryDelay, confirmCompletion);
-    }
+    });
+    _save(result, onUploaded: () {
+      _uploaded = true;
+      _waitingToUpload = false;
+      _graceTimer?.cancel();
+    });
+    timer.markCompleted();
+    _finish();
   }
 
-  /// Back to choosing a duration after a finished or cancelled session.
+  /// Back to choosing a length after a finished or cancelled session.
   void startOver() {
     if (timer.phase != FocusPhase.completed &&
         timer.phase != FocusPhase.cancelled) {
@@ -222,6 +212,9 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     }
     timer.reset();
     _awardedPoints = null;
+    _uploaded = false;
+    _waitingToUpload = false;
+    _graceTimer?.cancel();
     _error = null;
     _notify();
   }
@@ -235,29 +228,80 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _run(
-    Future<void> Function() action, {
-    required String failure,
-  }) async {
-    if (_busy) return;
-    _busy = true;
-    _error = null;
-    _notify();
+  SessionResult _result(
+    String id,
+    Duration planned,
+    Duration running,
+    DateTime startedAt, {
+    required bool completed,
+  }) {
+    // A session ends no earlier than its start plus its running time, even
+    // if the phone's clock was moved back meanwhile.
+    var end = _wallClock().toUtc();
+    final earliest = startedAt.add(running);
+    if (end.isBefore(earliest)) end = earliest;
+    return SessionResult(
+      id: id,
+      planned: planned,
+      running: running,
+      startedAt: startedAt,
+      completedAt: end,
+      completed: completed,
+    );
+  }
+
+  /// Saves on the phone now; the upload happens whenever there's a
+  /// connection.
+  void _save(SessionResult result, {VoidCallback? onUploaded}) {
+    Future<void> upload;
     try {
-      await action();
+      upload = _sessions.saveSession(result);
     } catch (_) {
-      _error = failure;
-    } finally {
-      _busy = false;
-      _notify();
+      _error = "Couldn't save the session on this phone.";
+      return;
     }
+    upload.then((_) {
+      onUploaded?.call();
+      _notify();
+    }, onError: (Object _) {
+      if (result.completed) {
+        _error = 'The server refused this session, so its points were '
+            'not added.';
+        _notify();
+      }
+    });
+  }
+
+  void _persist() {
+    final id = _sessionId;
+    final startedAt = _startedAt;
+    if (id == null || startedAt == null) return;
+    _store
+        .save(
+          _uid,
+          SavedActiveSession(
+            id: id,
+            planned: timer.planned,
+            banked: timer.elapsed,
+            startedAt: startedAt,
+            paused: timer.phase == FocusPhase.paused,
+          ),
+        )
+        .catchError((Object _) {});
+  }
+
+  void _finish() {
+    _sessionId = null;
+    _startedAt = null;
+    _store.clear(_uid).catchError((Object _) {});
+    _notify();
   }
 
   void _startTicker() {
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
       if (timer.isDue) {
-        confirmCompletion();
+        _complete();
         return;
       }
       // The display shows whole seconds: rebuild only when one passes.
@@ -276,8 +320,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _notify() {
     if (_disposed) return;
-    final on = timer.phase == FocusPhase.running ||
-        timer.phase == FocusPhase.completing;
+    final on = timer.phase == FocusPhase.running;
     if (on != _screenOn) {
       _screenOn = on;
       _keepScreenOn(on);
@@ -289,7 +332,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     _disposed = true;
     _stopTicker();
-    _retry?.cancel();
+    _graceTimer?.cancel();
     if (_screenOn) _keepScreenOn(false);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

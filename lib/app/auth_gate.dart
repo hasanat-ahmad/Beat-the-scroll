@@ -63,7 +63,10 @@ class _AuthGateState extends State<AuthGate> {
               // straight away.
               lazy: false,
               create: (context) =>
-                  FocusController(context.read<SessionRepository>())..init(),
+                  FocusController(
+                context.read<SessionRepository>(),
+                uid: user.uid,
+              )..init(),
             ),
           ],
           child: const HomeShell(),

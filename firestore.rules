@@ -10,9 +10,13 @@ rules_version = '2';
 //   places/{placeId}/reviews/{uid}            one review per user per place
 //   leaderboard/{uid}                         public name and points
 //
-// Known limitation: without Cloud Functions, points are credited by the
-// client transaction. Rules bound what can be written but cannot fully prove
-// honest elapsed time; see team plan section 5.
+// Offline first: the timer runs on the phone, and a finished session is
+// written once, possibly long after it ended, when the phone is online. The
+// rules check each upload: a completed session lasted its planned length,
+// ended before the server's current time, doesn't overlap the previous
+// session (lastSessionEnd), and adds exactly its points. Points therefore
+// never exceed the real time that has passed. Without Cloud Functions the
+// rules can't prove the phone's measurements; see README, Known limitations.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -36,21 +40,22 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid)/sessions/$(sessionId);
     }
 
-    // True if this write completes [sessionId]: it was not completed before
-    // and is completed once the write (transaction) is applied.
-    function completesSession(uid, sessionId) {
-      return sessionId is string
-        && get(sessionPath(uid, sessionId)).data.status != 'completed'
-        && getAfter(sessionPath(uid, sessionId)).data.status == 'completed';
+    // When the user's last completed session ended (epoch if none yet).
+    function lastEnd(data) {
+      return data.get('lastSessionEnd', timestamp.value(0));
     }
 
-    // Points may only go up with a session completed in the same write,
-    // by exactly that session's award.
+    // Points may only go up with a completed session created in the same
+    // write, by exactly its points, moving lastSessionEnd to its end.
     function validAward(uid) {
       let sid = request.resource.data.lastSessionId;
       let gained = request.resource.data.totalPoints - resource.data.totalPoints;
-      return completesSession(uid, sid)
-        && gained == getAfter(sessionPath(uid, sid)).data.awardedPoints;
+      let session = getAfter(sessionPath(uid, sid)).data;
+      return sid is string
+        && !exists(sessionPath(uid, sid))
+        && session.status == 'completed'
+        && gained == session.awardedPoints
+        && request.resource.data.lastSessionEnd == session.completedAt;
     }
 
     // ---------- users ----------
@@ -78,64 +83,57 @@ service cloud.firestore {
         && request.resource.data.dailyGoalMinutes >= 1
         && request.resource.data.dailyGoalMinutes <= 1440
         && isInt(request.resource.data.totalPoints)
-        && (request.resource.data.totalPoints == resource.data.totalPoints
+        && ((request.resource.data.totalPoints == resource.data.totalPoints
+              && lastEnd(request.resource.data) == lastEnd(resource.data))
             || validAward(uid))
         && request.resource.data.createdAt == resource.data.createdAt;
 
       allow delete: if false;
 
       // ---------- sessions ----------
+      // Written once, when the session ends. Never changed afterwards, so a
+      // re-sent upload can't count twice.
       match /sessions/{sessionId} {
         allow read: if isOwner(uid);
 
         allow create: if isOwner(uid)
-          && request.resource.data.keys().hasAll(
+          && request.resource.data.keys().hasOnly(
                ['durationSeconds', 'runningSeconds', 'status', 'awardedPoints',
-                'startedAt', 'completedAt'])
+                'startedAt', 'completedAt', 'recordedAt'])
           && isInt(request.resource.data.durationSeconds)
           && request.resource.data.durationSeconds >= 60
           && request.resource.data.durationSeconds <= 7200
-          && request.resource.data.runningSeconds == 0
-          && request.resource.data.status == 'running'
-          && request.resource.data.awardedPoints == 0
-          && request.resource.data.startedAt == request.time
-          && request.resource.data.completedAt == null;
-
-        allow update: if isOwner(uid)
-          // Immutable fields.
-          && request.resource.data.durationSeconds == resource.data.durationSeconds
-          && request.resource.data.startedAt == resource.data.startedAt
-          // Finished sessions can never change again (exactly-once).
-          && resource.data.status != 'completed'
-          && resource.data.status != 'cancelled'
-          && request.resource.data.status in ['running', 'paused', 'completed', 'cancelled']
           && isInt(request.resource.data.runningSeconds)
           && request.resource.data.runningSeconds >= 0
           && isInt(request.resource.data.awardedPoints)
-          && request.resource.data.awardedPoints >= 0
+          && request.resource.data.startedAt is timestamp
+          && request.resource.data.completedAt is timestamp
+          && request.resource.data.recordedAt == request.time
+          // Uploaded within a week, and not ending in the future (two
+          // minutes allowed for a phone clock that runs fast).
+          && request.resource.data.startedAt > request.time - duration.value(7, 'd')
+          && request.resource.data.completedAt <= request.time + duration.value(2, 'm')
+          && request.resource.data.completedAt >= request.resource.data.startedAt
           && (
-            // Still in progress: no points yet.
-            (request.resource.data.status in ['running', 'paused']
-              && request.resource.data.awardedPoints == 0
-              && request.resource.data.completedAt == null)
+            // Cancelled: never any points.
+            (request.resource.data.status == 'cancelled'
+              && request.resource.data.awardedPoints == 0)
             ||
-            // Completed: points equal planned minutes, only after the full
-            // planned duration actually elapsed.
+            // Completed: ran its full length, took at least that long on the
+            // wall clock, started after the previous session ended, and
+            // credits exactly one point per minute to the profile.
             (request.resource.data.status == 'completed'
               && request.resource.data.runningSeconds >= request.resource.data.durationSeconds
               && request.resource.data.awardedPoints == request.resource.data.durationSeconds / 60
-              && request.resource.data.completedAt == request.time
-              // Server wall-clock gate: request.time is the server's clock, so
-              // setting the phone clock ahead cannot complete a session early.
-              && request.time >= resource.data.startedAt + duration.value(request.resource.data.durationSeconds, 's'))
-            ||
-            // Cancelled: never any points.
-            (request.resource.data.status == 'cancelled'
-              && request.resource.data.awardedPoints == 0
-              && request.resource.data.completedAt == request.time)
+              && request.resource.data.completedAt >= request.resource.data.startedAt
+                   + duration.value(request.resource.data.durationSeconds, 's')
+              && request.resource.data.startedAt >= lastEnd(get(userPath(uid)).data)
+              && getAfter(userPath(uid)).data.lastSessionId == sessionId
+              && getAfter(userPath(uid)).data.totalPoints
+                   == get(userPath(uid)).data.totalPoints + request.resource.data.awardedPoints)
           );
 
-        allow delete: if false;
+        allow update, delete: if false;
       }
 
       // ---------- private/activeSession ----------

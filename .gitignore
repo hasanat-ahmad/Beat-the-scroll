@@ -50,3 +50,4 @@ firebase-admin-key.json
 
 # Android build output
 /android/build/
+node_modules/

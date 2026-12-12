@@ -87,23 +87,32 @@ class Achievements {
   final int completedSessions;
 }
 
-enum ActiveSessionState { running, paused }
-
-/// users/{uid}/private/activeSession — used to reconcile after a restart.
-class ActiveSession {
-  const ActiveSession({
-    required this.sessionId,
-    required this.state,
-    required this.durationSeconds,
-    required this.accumulatedSeconds,
+/// A finished session, measured on the phone.
+class SessionResult {
+  const SessionResult({
+    required this.id,
+    required this.planned,
+    required this.running,
+    required this.startedAt,
+    required this.completedAt,
+    required this.completed,
   });
 
-  final String sessionId;
-  final ActiveSessionState state;
-  final int durationSeconds;
+  final String id;
+  final Duration planned;
 
-  /// Running time banked before the last pause.
-  final int accumulatedSeconds;
+  /// Time spent running, excluding pauses.
+  final Duration running;
+
+  /// Wall-clock start and end, in UTC.
+  final DateTime startedAt;
+  final DateTime completedAt;
+
+  /// False for a cancelled session.
+  final bool completed;
+
+  /// One point per planned minute of a completed session; none if cancelled.
+  int get points => completed ? planned.inMinutes : 0;
 }
 
 abstract interface class AuthService {
@@ -118,29 +127,23 @@ abstract interface class ProfileRepository {
   Future<void> setDailyGoal(int minutes);
 }
 
-/// All methods throw on failure; the UI shows success only after they return.
+/// Sessions are saved offline first: [saveSession] stores a session on the
+/// phone at once and uploads it when there is a connection.
 abstract interface class SessionRepository {
-  /// Starts a session. Fails if this user already has an active session.
-  Future<String> startSession(Duration duration);
+  /// A new unique ID for a session. Works offline.
+  String newSessionId();
 
-  Future<void> pauseSession(String sessionId);
+  /// Saves [result] on the phone and queues it for upload. Returns at once;
+  /// the returned future completes when the server accepts the session and
+  /// fails if it is refused. Saving the same ID twice counts once.
+  Future<void> saveSession(SessionResult result);
 
-  Future<void> resumeSession(String sessionId);
-
-  /// Validates the running time and credits points exactly once.
-  /// Calling it again for a completed session returns the same points
-  /// without crediting them twice.
-  Future<int> completeSession(String sessionId);
-
-  /// A cancelled session never earns points.
-  Future<void> cancelSession(String sessionId);
-
-  /// Every session for the current user, newest first.
+  /// Every session for the current user, newest first, including ones not
+  /// uploaded yet.
   Stream<List<FocusSession>> watchSessions();
 
-  /// The user's active session, if any (for reconciling after a restart).
-  /// Not in the plan's contract table yet: agreed addition for Danial.
-  Future<ActiveSession?> fetchActiveSession();
+  /// True while some saved sessions are waiting to upload.
+  Stream<bool> watchPendingUploads();
 }
 
 /// Points of everyone who uses the app, highest first.

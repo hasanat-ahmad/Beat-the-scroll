@@ -14,16 +14,8 @@ class DevFixtureBackend
         ProfileRepository,
         SessionRepository,
         LeaderboardRepository {
-  DevFixtureBackend({DateTime Function()? clock})
-      : _clock = clock ?? DateTime.now;
-
-  final DateTime Function() _clock;
 
   static const _uid = 'dev-user';
-
-  /// Running time may fall short of the plan by this much (timer ticks and
-  /// request latency) and still count.
-  static const _tolerance = Duration(seconds: 2);
 
   AppUser? _user = const AppUser(uid: _uid, displayName: 'Dev user');
   UserProfile _profile = const UserProfile(
@@ -40,7 +32,6 @@ class DevFixtureBackend
     const LeaderboardEntry(uid: 'u-omar', displayName: 'Omar', totalPoints: 40),
   ];
   final _boardCtrl = StreamController<List<LeaderboardEntry>>.broadcast();
-  _Active? _active;
   int _nextId = 1;
 
   final _authCtrl = StreamController<AppUser?>.broadcast();
@@ -83,6 +74,14 @@ class DevFixtureBackend
 
   // Sessions ---------------------------------------------------------------
 
+  /// When true, saves stay on the "phone" until [goOnline].
+  bool offline = false;
+  final List<(SessionResult, Completer<void>)> _queue = [];
+  DateTime? _lastEnd;
+
+  @override
+  String newSessionId() => 'session-${_nextId++}';
+
   @override
   Stream<List<FocusSession>> watchSessions() async* {
     yield _snapshot();
@@ -90,92 +89,88 @@ class DevFixtureBackend
   }
 
   @override
-  Future<ActiveSession?> fetchActiveSession() async {
-    final a = _active;
-    if (a == null) return null;
-    return ActiveSession(
-      sessionId: a.id,
-      state: a.resumedAt == null
-          ? ActiveSessionState.paused
-          : ActiveSessionState.running,
-      durationSeconds: a.duration.inSeconds,
-      accumulatedSeconds: a.banked.inSeconds,
-    );
+  Stream<bool> watchPendingUploads() async* {
+    yield _queue.isNotEmpty;
+    yield* _pendingCtrl.stream;
   }
 
+  /// Applied on the phone at once (like Firestore's cache); uploaded now, or
+  /// on [goOnline] when [offline].
   @override
-  Future<String> startSession(Duration duration) async {
-    if (duration <= Duration.zero) {
-      throw ArgumentError.value(duration, 'duration');
+  Future<void> saveSession(SessionResult r) {
+    final done = Completer<void>();
+    // Firestore refuses a second write to a session ID; nothing changes.
+    if (_sessions.any((s) => s.id == r.id)) {
+      done.completeError(StateError('Already saved.'));
+      return done.future;
     }
-    if (_active != null) {
-      throw StateError('A focus session is already active.');
+    _applyLocally(r);
+    if (offline) {
+      _queue.add((r, done));
+      _pendingCtrl.add(true);
+    } else {
+      _upload(r, done);
     }
-    final id = 'session-${_nextId++}';
-    final now = _clock();
-    _active = _Active(id: id, duration: duration, resumedAt: now);
+    return done.future;
+  }
+
+  /// Uploads everything saved while offline, in order.
+  void goOnline() {
+    offline = false;
+    for (final (r, done) in List.of(_queue)) {
+      _upload(r, done);
+    }
+    _queue.clear();
+    _pendingCtrl.add(false);
+  }
+
+  /// What the server-side rules check.
+  void _upload(SessionResult r, Completer<void> done) {
+    if (_uploadedIds.contains(r.id)) {
+      done.completeError(StateError('Already uploaded.'));
+      return;
+    }
+    final last = _lastEnd;
+    if (r.completed) {
+      if (r.running < r.planned ||
+          r.completedAt.difference(r.startedAt) < r.planned ||
+          (last != null && r.startedAt.isBefore(last))) {
+        _revert(r);
+        done.completeError(StateError('Refused.'));
+        return;
+      }
+      _lastEnd = r.completedAt;
+    }
+    _uploadedIds.add(r.id);
+    done.complete();
+  }
+
+  final Set<String> _uploadedIds = {};
+  final _pendingCtrl = StreamController<bool>.broadcast();
+
+  void _applyLocally(SessionResult r) {
+    _sessions.removeWhere((s) => s.id == r.id);
     _sessions.insert(
       0,
       FocusSession(
-        id: id,
-        durationSeconds: duration.inSeconds,
-        startedAt: now.toUtc(),
-        status: SessionStatus.active,
+        id: r.id,
+        durationSeconds: r.planned.inSeconds,
+        startedAt: r.startedAt,
+        completedAt: r.completedAt,
+        runningSeconds: r.running.inSeconds,
+        status: r.completed ? SessionStatus.completed : SessionStatus.cancelled,
+        awardedPoints: r.points,
       ),
     );
-    _emitSessions();
-    return id;
+    _addPoints(r.points);
   }
 
-  @override
-  Future<void> pauseSession(String sessionId) async {
-    final a = _requireActive(sessionId);
-    final resumedAt = a.resumedAt;
-    if (resumedAt == null) return; // already paused
-    a.banked += _clock().difference(resumedAt);
-    a.resumedAt = null;
+  void _revert(SessionResult r) {
+    _sessions.removeWhere((s) => s.id == r.id);
+    _addPoints(-r.points);
   }
 
-  @override
-  Future<void> resumeSession(String sessionId) async {
-    final a = _requireActive(sessionId);
-    a.resumedAt ??= _clock();
-  }
-
-  @override
-  Future<int> completeSession(String sessionId) async {
-    final index = _sessions.indexWhere((s) => s.id == sessionId);
-    if (index < 0) throw StateError('Unknown session.');
-    final existing = _sessions[index];
-
-    // Exactly once: a repeated request returns the original award.
-    if (existing.status == SessionStatus.completed) {
-      return existing.awardedPoints;
-    }
-    if (existing.status == SessionStatus.cancelled) {
-      throw StateError('This session was cancelled and earns no points.');
-    }
-
-    final a = _requireActive(sessionId);
-    final resumedAt = a.resumedAt;
-    final running =
-        a.banked + (resumedAt == null ? Duration.zero : _clock().difference(resumedAt));
-    if (running + _tolerance < a.duration) {
-      throw StateError('This session has not run for its full length yet.');
-    }
-
-    // One point per completed planned minute.
-    final points = a.duration.inMinutes;
-    _sessions[index] = FocusSession(
-      id: existing.id,
-      durationSeconds: existing.durationSeconds,
-      startedAt: existing.startedAt,
-      completedAt: _clock().toUtc(),
-      runningSeconds: running.inSeconds,
-      status: SessionStatus.completed,
-      awardedPoints: points,
-    );
-    _active = null;
+  void _addPoints(int points) {
     _profile = UserProfile(
       uid: _profile.uid,
       displayName: _profile.displayName,
@@ -185,23 +180,6 @@ class DevFixtureBackend
     _emitSessions();
     _profileCtrl.add(_profile);
     _boardCtrl.add(_board());
-    return points;
-  }
-
-  @override
-  Future<void> cancelSession(String sessionId) async {
-    final index = _sessions.indexWhere((s) => s.id == sessionId);
-    if (index < 0) throw StateError('Unknown session.');
-    final existing = _sessions[index];
-    if (existing.status != SessionStatus.active) return;
-    _sessions[index] = FocusSession(
-      id: existing.id,
-      durationSeconds: existing.durationSeconds,
-      startedAt: existing.startedAt,
-      status: SessionStatus.cancelled,
-    );
-    _active = null;
-    _emitSessions();
   }
 
   // Leaderboard ------------------------------------------------------------
@@ -237,24 +215,7 @@ class DevFixtureBackend
 
   // ------------------------------------------------------------------------
 
-  _Active _requireActive(String sessionId) {
-    final a = _active;
-    if (a == null || a.id != sessionId) {
-      throw StateError('That session is not active.');
-    }
-    return a;
-  }
-
   List<FocusSession> _snapshot() => List.unmodifiable(_sessions);
 
   void _emitSessions() => _sessionsCtrl.add(_snapshot());
-}
-
-class _Active {
-  _Active({required this.id, required this.duration, this.resumedAt});
-
-  final String id;
-  final Duration duration;
-  Duration banked = Duration.zero;
-  DateTime? resumedAt;
 }

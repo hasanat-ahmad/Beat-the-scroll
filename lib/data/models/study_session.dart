@@ -54,33 +54,3 @@ class StudySession {
     );
   }
 }
-
-/// Document stored at `users/{uid}/private/activeSession`.
-///
-/// Tracks the one session that may be in progress. Used to reconcile after a
-/// restart and to enforce a single active session per user.
-class ActiveSession {
-  const ActiveSession({
-    required this.sessionId,
-    required this.state,
-    required this.accumulatedSeconds,
-    this.lastResumedAt,
-  });
-
-  final String sessionId;
-  final SessionStatus state;
-  final int accumulatedSeconds;
-  final DateTime? lastResumedAt;
-
-  factory ActiveSession.fromDoc(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
-    final data = doc.data() ?? const <String, dynamic>{};
-    return ActiveSession(
-      sessionId: (data['sessionId'] as String?) ?? '',
-      state: sessionStatusFrom(data['state'] as String?),
-      accumulatedSeconds: (data['accumulatedSeconds'] as num?)?.toInt() ?? 0,
-      lastResumedAt: (data['lastResumedAt'] as Timestamp?)?.toDate(),
-    );
-  }
-}

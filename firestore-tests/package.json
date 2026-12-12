@@ -1,0 +1,10 @@
+{
+  "name": "beat-the-scroll-rules-tests",
+  "private": true,
+  "type": "module",
+  "description": "Security rules tests, run against the Firestore emulator.",
+  "dependencies": {
+    "@firebase/rules-unit-testing": "^4.0.0",
+    "firebase": "^11.0.0"
+  }
+}

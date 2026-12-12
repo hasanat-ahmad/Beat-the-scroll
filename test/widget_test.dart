@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hackathon/app/app.dart';
 import 'package:hackathon/features/focus/timer_dial.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_backend.dart';
 
@@ -29,6 +30,8 @@ Widget _app() {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('opens on the dashboard and switches to Focus', (tester) async {
     _phone(tester);
     await tester.pumpWidget(_app());
@@ -42,11 +45,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Start 25 min session'), findsOneWidget);
-    expect(find.byType(Slider), findsNWidgets(2));
+    expect(find.byType(ChoiceChip), findsNWidgets(7));
     expect(find.byType(TimerDial), findsOneWidget);
   });
 
-  testWidgets('session length is limited to 1 minute to 2 hours',
+  testWidgets('session length: steps, presets and typing, 1 to 120 min',
       (tester) async {
     _phone(tester);
     await tester.pumpWidget(_app());
@@ -54,22 +57,44 @@ void main() {
     await tester.tap(_tab('Focus'));
     await tester.pumpAndSettle();
 
-    // Hours to the far right (2), minutes stay at 25: too long.
-    final hours = find.byType(Slider).first;
-    await tester.drag(hours, const Offset(400, 0));
+    await tester.tap(find.byTooltip('5 minutes more'));
     await tester.pumpAndSettle();
-    expect(find.text('Sessions can be up to 2 hours.'), findsOneWidget);
-    expect(
-      tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Start session')).onPressed,
-      isNull,
-    );
+    expect(find.text('Start 30 min session'), findsOneWidget);
 
-    // Both to zero: too short.
-    await tester.drag(hours, const Offset(-400, 0));
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '1 h 30 min'));
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(Slider).last, const Offset(-400, 0));
+    await tester.tap(find.widgetWithText(ChoiceChip, '1 h 30 min'));
     await tester.pumpAndSettle();
-    expect(find.text('Choose at least 1 minute.'), findsOneWidget);
+    expect(find.text('Start 1 h 30 min session'), findsOneWidget);
+
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '2 h'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, '2 h'));
+    await tester.pumpAndSettle();
+    final more = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.add),
+    );
+    expect(more.onPressed, isNull); // 2 hours is the most
+
+    // Type an exact length; out-of-range values are refused.
+    await tester.ensureVisible(find.text('Tap to type'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tap to type'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '200');
+    await tester.tap(find.text('Set length'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sessions can be up to 120 minutes.'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '7');
+    await tester.tap(find.text('Set length'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start 7 min session'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('5 minutes less'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('5 minutes less'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start 1 min session'), findsOneWidget);
   });
 
   testWidgets('daily goal must be a positive number', (tester) async {

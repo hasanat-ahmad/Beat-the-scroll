@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../app/theme.dart';
@@ -89,11 +90,14 @@ class _FocusBody extends StatelessWidget {
                     ),
                     if (idle) ...[
                       const SizedBox(height: Space.lg),
-                      _DurationPicker(focus: focus),
+                      _LengthPicker(focus: focus),
                     ],
                     if (phase == FocusPhase.completed) ...[
                       const SizedBox(height: Space.lg),
-                      _Result(points: focus.awardedPoints ?? 0),
+                      _Result(
+                        points: focus.awardedPoints ?? 0,
+                        waiting: focus.waitingToUpload,
+                      ),
                     ],
                     if (focus.error != null || focus.notice != null) ...[
                       const SizedBox(height: Space.md),
@@ -119,8 +123,8 @@ class _FocusBody extends StatelessWidget {
               _Actions(focus: focus),
               const SizedBox(height: Space.sm + 2),
               Text(
-                'Leaving the app pauses the session. Points are added only '
-                'when a full session is confirmed.',
+                'Leaving the app pauses the session. Only full sessions '
+                'earn points.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(color: muted),
               ),
@@ -135,7 +139,7 @@ class _FocusBody extends StatelessWidget {
         FocusPhase.idle => 'Set the length below',
         FocusPhase.running => 'left',
         FocusPhase.paused => 'Paused',
-        FocusPhase.completing => 'Confirming your session',
+        FocusPhase.completing => 'Saving your session',
         FocusPhase.completed => 'Session complete',
         FocusPhase.cancelled => 'Session cancelled',
       };
@@ -188,50 +192,39 @@ class _Actions extends StatelessWidget {
         ],
       ),
     );
-    if (cancel ?? false) await focus.cancel();
+    if (cancel ?? false) focus.cancel();
   }
 
   @override
   Widget build(BuildContext context) {
-    final busy = focus.busy;
-    VoidCallback? enabled(VoidCallback action) => busy ? null : action;
-
     return switch (focus.phase) {
       FocusPhase.idle => FilledButton(
-          onPressed: focus.selectionValid ? enabled(focus.start) : null,
-          child: Text(
-            busy
-                ? 'Starting…'
-                : focus.selectionValid
-                    ? 'Start ${formatLength(focus.selected)} session'
-                    : 'Start session',
-          ),
+          onPressed: focus.start,
+          child: Text('Start ${formatLength(focus.selected)} session'),
         ),
       FocusPhase.running => _Pair(
           secondary: OutlinedButton(
-            onPressed: enabled(() => _confirmCancel(context)),
+            onPressed: () => _confirmCancel(context),
             child: const Text('Cancel'),
           ),
           primary: FilledButton(
-            onPressed: enabled(focus.pause),
+            onPressed: focus.pause,
             child: const Text('Pause'),
           ),
         ),
       FocusPhase.paused => _Pair(
           secondary: OutlinedButton(
-            onPressed: enabled(() => _confirmCancel(context)),
+            onPressed: () => _confirmCancel(context),
             child: const Text('Cancel'),
           ),
           primary: FilledButton(
-            onPressed: enabled(focus.resume),
-            child: Text(busy ? 'Resuming…' : 'Resume'),
+            onPressed: focus.resume,
+            child: const Text('Resume'),
           ),
         ),
-      FocusPhase.completing => FilledButton(
-          // Only offered after a failed confirmation; otherwise it is in
-          // flight and disabled.
-          onPressed: focus.error == null ? null : enabled(focus.confirmCompletion),
-          child: Text(focus.error == null ? 'Confirming…' : 'Try again'),
+      FocusPhase.completing => const FilledButton(
+          onPressed: null,
+          child: Text('Saving…'),
         ),
       FocusPhase.completed || FocusPhase.cancelled => FilledButton(
           onPressed: focus.startOver,
@@ -249,107 +242,202 @@ String formatLength(Duration d) {
   return m == 0 ? '$h h' : '$h h $m min';
 }
 
-/// Two sliders, hours and minutes, for the session length.
-class _DurationPicker extends StatelessWidget {
-  const _DurationPicker({required this.focus});
+/// Session length: large minus and plus buttons in 5-minute steps, common
+/// lengths one tap away, and the number itself opens a field for an exact
+/// value.
+class _LengthPicker extends StatelessWidget {
+  const _LengthPicker({required this.focus});
 
   final FocusController focus;
 
-  static const _maxHours = 2;
-  static const _maxMinutes = 60;
+  static const _step = 5;
+  static const _presets = [15, 25, 30, 45, 60, 90, 120];
+
+  /// Next multiple of 5 up or down; 1 minute is the floor.
+  static int _stepped(int minutes, int direction) {
+    if (direction > 0) {
+      return minutes < _step ? _step : (minutes ~/ _step + 1) * _step;
+    }
+    if (minutes <= _step) return FocusController.minMinutes;
+    final down = minutes % _step == 0 ? minutes - _step : minutes ~/ _step * _step;
+    return down;
+  }
+
+  Future<void> _type(BuildContext context) async {
+    final minutes = await showDialog<int>(
+      context: context,
+      builder: (_) => _MinutesDialog(initial: focus.selectedMinutes),
+    );
+    if (minutes != null) focus.setMinutes(minutes);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final total = focus.selected.inMinutes;
-    final hours = focus.selectedHours;
     final minutes = focus.selectedMinutes;
-    final enabled = !focus.busy;
-
-    void set(int h, int m) => focus.setLength(hours: h, minutes: m);
-
-    String? hint;
-    if (total < FocusController.minDuration.inMinutes) {
-      hint = 'Choose at least 1 minute.';
-    } else if (focus.selected > FocusController.maxDuration) {
-      hint = 'Sessions can be up to 2 hours.';
-    }
+    final canLower = minutes > FocusController.minMinutes;
+    final canRaise = minutes < FocusController.maxMinutes;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SliderRow(
-          label: 'Hours',
-          value: hours,
-          max: _maxHours,
-          onChanged: enabled ? (h) => set(h, minutes) : null,
-        ),
-        _SliderRow(
-          label: 'Minutes',
-          value: minutes,
-          max: _maxMinutes,
-          onChanged: enabled ? (m) => set(hours, m) : null,
-        ),
-        SizedBox(
-          height: 20,
-          child: hint == null
-              ? null
-              : Text(
-                  hint,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.error,
+        Row(
+          children: [
+            _StepButton(
+              icon: Icons.remove,
+              tooltip: '5 minutes less',
+              onPressed: canLower
+                  ? () => focus.setMinutes(_stepped(minutes, -1))
+                  : null,
+            ),
+            Expanded(
+              child: Semantics(
+                button: true,
+                label: 'Session length ${formatLength(focus.selected)}. '
+                    'Tap to type minutes.',
+                excludeSemantics: true,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(Radii.control),
+                  onTap: () => _type(context),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: Space.sm),
+                    child: Column(
+                      children: [
+                        Text(
+                          formatLength(focus.selected),
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontFeatures: tabularFigures,
+                          ),
+                        ),
+                        Text(
+                          'Tap to type',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
+              ),
+            ),
+            _StepButton(
+              icon: Icons.add,
+              tooltip: '5 minutes more',
+              onPressed: canRaise
+                  ? () => focus.setMinutes(_stepped(minutes, 1))
+                  : null,
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.md),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: Space.sm,
+          runSpacing: Space.sm,
+          children: [
+            for (final preset in _presets)
+              ChoiceChip(
+                label: Text(formatLength(Duration(minutes: preset))),
+                selected: minutes == preset,
+                showCheckmark: false,
+                onSelected: (_) => focus.setMinutes(preset),
+              ),
+          ],
         ),
       ],
     );
   }
 }
 
-class _SliderRow extends StatelessWidget {
-  const _SliderRow({
-    required this.label,
-    required this.value,
-    required this.max,
-    required this.onChanged,
+class _StepButton extends StatelessWidget {
+  const _StepButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
   });
 
-  final String label;
-  final int value;
-  final int max;
-  final ValueChanged<int>? onChanged;
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        SizedBox(
-          width: 72,
-          child: Text(label, style: theme.textTheme.bodyMedium),
-        ),
-        Expanded(
-          child: Slider(
-            value: value.toDouble(),
-            max: max.toDouble(),
-            divisions: max,
-            label: '$value',
-            semanticFormatterCallback: (v) => '${v.round()} $label',
-            onChanged:
-                onChanged == null ? null : (v) => onChanged!(v.round()),
+    return SizedBox(
+      width: 64,
+      height: 64,
+      child: IconButton.outlined(
+        tooltip: tooltip,
+        iconSize: 28,
+        onPressed: onPressed,
+        icon: Icon(icon),
+      ),
+    );
+  }
+}
+
+/// Type an exact length in minutes.
+class _MinutesDialog extends StatefulWidget {
+  const _MinutesDialog({required this.initial});
+
+  final int initial;
+
+  @override
+  State<_MinutesDialog> createState() => _MinutesDialogState();
+}
+
+class _MinutesDialogState extends State<_MinutesDialog> {
+  late final _field = TextEditingController(text: '${widget.initial}');
+  final _form = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (_form.currentState?.validate() ?? false) {
+      Navigator.of(context).pop(int.parse(_field.text.trim()));
+    }
+  }
+
+  static String? _validate(String? value) {
+    final minutes = int.tryParse(value?.trim() ?? '');
+    if (minutes == null) return 'Enter a number of minutes.';
+    if (minutes < FocusController.minMinutes) {
+      return 'Choose at least 1 minute.';
+    }
+    if (minutes > FocusController.maxMinutes) {
+      return 'Sessions can be up to 120 minutes.';
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Session length'),
+      content: Form(
+        key: _form,
+        child: TextFormField(
+          controller: _field,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: const InputDecoration(
+            labelText: 'Minutes (1 to 120)',
           ),
+          validator: _validate,
+          onFieldSubmitted: (_) => _save(),
         ),
-        SizedBox(
-          width: 32,
-          child: Text(
-            '$value',
-            textAlign: TextAlign.end,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontFeatures: tabularFigures,
-            ),
-          ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
         ),
+        FilledButton(onPressed: _save, child: const Text('Set length')),
       ],
     );
   }
@@ -398,18 +486,37 @@ class _Message extends StatelessWidget {
 }
 
 class _Result extends StatelessWidget {
-  const _Result({required this.points});
+  const _Result({required this.points, required this.waiting});
 
   final int points;
 
+  /// Saved on the phone, not uploaded yet.
+  final bool waiting;
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final label = '$points ${points == 1 ? 'point' : 'points'}';
     return Semantics(
       liveRegion: true,
-      child: Text(
-        '$points ${points == 1 ? 'point' : 'points'} added',
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.titleMedium,
+      child: Column(
+        children: [
+          Text(
+            '$label added',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium,
+          ),
+          if (waiting) ...[
+            const SizedBox(height: Space.xs),
+            Text(
+              "You're offline. The session is saved on this phone and "
+              'uploads when you reconnect.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ],
       ),
     );
   }

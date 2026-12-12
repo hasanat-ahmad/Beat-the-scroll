@@ -46,11 +46,13 @@ class ReviewsRepository {
         'Review must be 1..$kMaxReviewLength characters',
       );
     }
-    await _reviews(placeId).doc(_uid).set({
+    // Saved on the phone at once and uploaded when online; waiting for the
+    // server would leave the form spinning offline.
+    _reviews(placeId).doc(_uid).set({
       'uid': _uid,
       'rating': rating,
       'text': trimmed,
       'updatedAt': FieldValue.serverTimestamp(),
-    });
+    }).catchError((Object _) {});
   }
 }
