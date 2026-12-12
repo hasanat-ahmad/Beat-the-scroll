@@ -9,7 +9,11 @@ import 'dart:async';
 import 'package:hackathon/core/contracts/contracts.dart';
 
 class DevFixtureBackend
-    implements AuthService, ProfileRepository, SessionRepository {
+    implements
+        AuthService,
+        ProfileRepository,
+        SessionRepository,
+        LeaderboardRepository {
   DevFixtureBackend({DateTime Function()? clock})
       : _clock = clock ?? DateTime.now;
 
@@ -29,6 +33,17 @@ class DevFixtureBackend
     totalPoints: 0,
   );
   final List<FocusSession> _sessions = [];
+
+  /// Pakistan-time days on which the goal bonus was given.
+  final Set<String> _goalDays = {};
+  final Map<String, int> _bonusBySession = {};
+
+  /// Other people on the leaderboard.
+  final List<LeaderboardEntry> others = [
+    const LeaderboardEntry(uid: 'u-sara', displayName: 'Sara', totalPoints: 140),
+    const LeaderboardEntry(uid: 'u-omar', displayName: 'Omar', totalPoints: 40),
+  ];
+  final _boardCtrl = StreamController<List<LeaderboardEntry>>.broadcast();
   _Active? _active;
   int _nextId = 1;
 
@@ -132,14 +147,17 @@ class DevFixtureBackend
   }
 
   @override
-  Future<int> completeSession(String sessionId) async {
+  Future<SessionAward> completeSession(String sessionId) async {
     final index = _sessions.indexWhere((s) => s.id == sessionId);
     if (index < 0) throw StateError('Unknown session.');
     final existing = _sessions[index];
 
     // Exactly once: a repeated request returns the original award.
     if (existing.status == SessionStatus.completed) {
-      return existing.awardedPoints;
+      return SessionAward(
+        points: existing.awardedPoints,
+        goalBonus: _bonusBySession[sessionId] ?? 0,
+      );
     }
     if (existing.status == SessionStatus.cancelled) {
       throw StateError('This session was cancelled and earns no points.');
@@ -153,8 +171,29 @@ class DevFixtureBackend
       throw StateError('This session has not run for its full length yet.');
     }
 
-    // One point per completed planned minute.
+    // One point per completed planned minute, plus the daily goal bonus the
+    // first time today's completed minutes reach the goal.
     final points = a.duration.inMinutes;
+    final now = _clock().toUtc();
+    final day = _dayId(now);
+    final dayStart = _startOfDay(now);
+    var before = 0;
+    for (final s in _sessions) {
+      final at = s.completedAt;
+      if (s.status == SessionStatus.completed &&
+          at != null &&
+          !at.isBefore(dayStart)) {
+        before += s.durationSeconds ~/ 60;
+      }
+    }
+    final bonus = !_goalDays.contains(day) &&
+            before + points >= _profile.dailyGoalMinutes
+        ? LeaderboardRepository.goalBonusPoints
+        : 0;
+    if (bonus > 0) {
+      _goalDays.add(day);
+      _bonusBySession[sessionId] = bonus;
+    }
     _sessions[index] = FocusSession(
       id: existing.id,
       durationSeconds: existing.durationSeconds,
@@ -169,11 +208,12 @@ class DevFixtureBackend
       uid: _profile.uid,
       displayName: _profile.displayName,
       dailyGoalMinutes: _profile.dailyGoalMinutes,
-      totalPoints: _profile.totalPoints + points,
+      totalPoints: _profile.totalPoints + points + bonus,
     );
     _emitSessions();
     _profileCtrl.add(_profile);
-    return points;
+    _boardCtrl.add(_board());
+    return SessionAward(points: points, goalBonus: bonus);
   }
 
   @override
@@ -191,6 +231,48 @@ class DevFixtureBackend
     _active = null;
     _emitSessions();
   }
+
+  // Leaderboard ------------------------------------------------------------
+
+  @override
+  Stream<List<LeaderboardEntry>> watchTop() async* {
+    yield _board();
+    yield* _boardCtrl.stream;
+  }
+
+  @override
+  Future<void> publishMine() async {}
+
+  @override
+  Future<Achievements> fetchAchievements(int points) async {
+    final board = _board();
+    return Achievements(
+      rank: board.where((e) => e.totalPoints > points).length + 1,
+      people: board.length,
+      completedSessions:
+          _sessions.where((s) => s.status == SessionStatus.completed).length,
+      goalDays: _goalDays.length,
+    );
+  }
+
+  List<LeaderboardEntry> _board() => [
+        ...others,
+        LeaderboardEntry(
+          uid: _uid,
+          displayName: _profile.displayName,
+          totalPoints: _profile.totalPoints,
+        ),
+      ]..sort((a, b) => b.totalPoints.compareTo(a.totalPoints));
+
+  static const _offset = Duration(hours: 5);
+
+  static DateTime _startOfDay(DateTime now) {
+    final t = now.toUtc().add(_offset);
+    return DateTime.utc(t.year, t.month, t.day).subtract(_offset);
+  }
+
+  static String _dayId(DateTime now) =>
+      _startOfDay(now).add(_offset).toIso8601String().substring(0, 10);
 
   // ------------------------------------------------------------------------
 

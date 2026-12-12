@@ -8,6 +8,7 @@ import '../../app/widgets/loading_view.dart';
 import '../../core/contracts/contracts.dart';
 import '../focus/focus_controller.dart';
 import 'daily_progress.dart';
+import 'leaderboard_screen.dart';
 
 /// Home tab: today's minutes against the daily goal, sessions, points and the
 /// first-session badge.
@@ -32,6 +33,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _subscribe() {
+    // Users who earned points before the leaderboard existed get an entry;
+    // best effort, the leaderboard screen shows its own errors.
+    context
+        .read<LeaderboardRepository>()
+        .publishMine()
+        .catchError((Object _) {});
     _profile = context.read<ProfileRepository>().watchProfile();
     _sessions = context.read<SessionRepository>().watchSessions();
   }
@@ -237,6 +244,8 @@ class _DashboardBody extends StatelessWidget {
                     const Divider(),
                     _GoalRow(goalMinutes: profile.dailyGoalMinutes),
                     const Divider(),
+                    _LeaderboardRow(points: profile.totalPoints),
+                    const Divider(),
                   ],
                 ),
               ),
@@ -411,6 +420,29 @@ class _GoalRow extends StatelessWidget {
             child: const Text('Edit'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _LeaderboardRow extends StatelessWidget {
+  const _LeaderboardRow({required this.points});
+
+  final int points;
+
+  @override
+  Widget build(BuildContext context) {
+    // Read here: pushed routes sit outside the signed-in user's providers.
+    final uid = context.read<AppUser>().uid;
+    return _Row(
+      label: 'Leaderboard',
+      trailing: TextButton(
+        onPressed: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => LeaderboardScreen(uid: uid, points: points),
+          ),
+        ),
+        child: const Text('See ranks'),
       ),
     );
   }

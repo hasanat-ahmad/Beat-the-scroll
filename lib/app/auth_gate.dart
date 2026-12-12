@@ -51,14 +51,21 @@ class _AuthGateState extends State<AuthGate> {
         if (user == null) return widget.signedOut;
 
         // One focus controller per signed-in user, so a new account never
-        // inherits another's session.
-        return ChangeNotifierProvider<FocusController>(
+        // inherits another's session. The user is provided for screens that
+        // need their own ID (the leaderboard).
+        return MultiProvider(
           key: ValueKey(user.uid),
-          // Created at sign-in, not when Focus is first opened, so a session
-          // left over from a previous run is reconciled straight away.
-          lazy: false,
-          create: (context) =>
-              FocusController(context.read<SessionRepository>())..init(),
+          providers: [
+            Provider<AppUser>.value(value: user),
+            ChangeNotifierProvider<FocusController>(
+              // Created at sign-in, not when Focus is first opened, so a
+              // session left over from a previous run is reconciled
+              // straight away.
+              lazy: false,
+              create: (context) =>
+                  FocusController(context.read<SessionRepository>())..init(),
+            ),
+          ],
           child: const HomeShell(),
         );
       },

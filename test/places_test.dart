@@ -4,11 +4,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hackathon/core/models/place.dart';
+import 'package:hackathon/features/places/address_lookup.dart';
 import 'package:hackathon/features/places/location_service.dart';
 import 'package:hackathon/features/places/nearby_places_screen.dart';
 import 'package:hackathon/features/places/places_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const origin = (latitude: 34.1979, longitude: 73.2433);
 
@@ -34,6 +36,8 @@ http.Response placesResponse(List<Object> elements) => http.Response(
 );
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   test('queries the selected category and sorts usable coordinates', () async {
     final client = MockClient((request) async {
       final data = request.url.queryParameters['data']!;
@@ -105,6 +109,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: NearbyPlacesScreen(
+            addresses: _noAddresses(),
             locate: () async => origin,
             placesService: PlacesService(client),
           ),
@@ -126,7 +131,7 @@ void main() {
       await tester.tap(find.text('Park Cafe'));
       await tester.pumpAndSettle();
       expect(find.text('Place details'), findsOneWidget);
-      expect(find.text('Address unavailable'), findsOneWidget);
+      expect(find.text('No address listed'), findsOneWidget);
     },
   );
 
@@ -134,6 +139,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: NearbyPlacesScreen(
+          addresses: _noAddresses(),
           locate: () async => throw const LocationFailure(
             'Enable location permission.',
             LocationAction.appSettings,
@@ -147,3 +153,9 @@ void main() {
     expect(find.text('Retry'), findsOneWidget);
   });
 }
+
+/// An address service that finds nothing, without waiting between requests.
+AddressLookup _noAddresses() => AddressLookup(
+  client: MockClient((_) async => http.Response('', 503)),
+  spacing: Duration.zero,
+);

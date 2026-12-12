@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/models/place.dart';
+import 'address_lookup.dart';
 
 abstract interface class PlaceFavourites {
   Stream<List<Place>> watchFavourites();
@@ -17,7 +18,11 @@ class PlaceDetailsScreen extends StatefulWidget {
     this.distanceMeters,
     this.favourites,
     this.reviewBuilder,
+    this.addresses,
   });
+
+  /// Looks up an address when the place lists none. Defaults to Nominatim.
+  final AddressLookup? addresses;
 
   final Place place;
   final double? distanceMeters;
@@ -31,6 +36,39 @@ class PlaceDetailsScreen extends StatefulWidget {
 class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
   late Stream<List<Place>>? _favourites = widget.favourites?.watchFavourites();
   bool _saving = false;
+  late Place _place = widget.place;
+  bool _findingAddress = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _findAddress();
+  }
+
+  Future<void> _findAddress() async {
+    final place = widget.place;
+    if (place.address != null ||
+        place.latitude == null ||
+        place.longitude == null) {
+      return;
+    }
+    setState(() => _findingAddress = true);
+    String? address;
+    final own = widget.addresses == null ? AddressLookup() : null;
+    try {
+      address = await (widget.addresses ?? own!)
+          .lookup(place.id, place.latitude!, place.longitude!);
+    } catch (_) {
+      // Offline or unavailable: show that no address is listed.
+    } finally {
+      own?.close();
+    }
+    if (!mounted) return;
+    setState(() {
+      _findingAddress = false;
+      if (address != null) _place = place.withAddress(address);
+    });
+  }
 
   @override
   void didUpdateWidget(covariant PlaceDetailsScreen oldWidget) {
@@ -49,7 +87,7 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
       if (saved) {
         await favourites.removeFavourite(widget.place.id);
       } else {
-        await favourites.saveFavourite(widget.place);
+        await favourites.saveFavourite(_place);
       }
     } catch (_) {
       if (mounted) {
@@ -66,7 +104,7 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final place = widget.place;
+    final place = _place;
     final distance = widget.distanceMeters;
     return Scaffold(
       appBar: AppBar(title: const Text('Place details')),
@@ -81,7 +119,12 @@ class _PlaceDetailsScreenState extends State<PlaceDetailsScreen> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.place_outlined),
-            title: Text(place.address ?? 'Address unavailable'),
+            title: Text(
+              place.address ??
+                  (_findingAddress
+                      ? 'Finding the nearest address…'
+                      : 'No address listed'),
+            ),
           ),
           if (place.openingHours case final hours?)
             ListTile(

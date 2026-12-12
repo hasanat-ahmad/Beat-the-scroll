@@ -24,6 +24,7 @@ Widget _app() {
     auth: backend,
     profiles: backend,
     sessions: backend,
+    leaderboard: backend,
   );
 }
 
@@ -88,5 +89,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('of 90 minutes'), findsOneWidget);
     expect(find.text('Daily goal set to 90 minutes.'), findsOneWidget);
+  });
+
+  testWidgets('leaderboard lists everyone by points with the user marked',
+      (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('See ranks'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Your record'), findsOneWidget);
+    expect(find.text('#3'), findsOneWidget);
+    expect(find.text('of 3 people'), findsOneWidget);
+    expect(find.text('Sara'), findsOneWidget);
+    expect(find.text('Dev user (you)'), findsOneWidget);
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/contracts/contracts.dart';
 import 'focus_timer.dart';
@@ -11,9 +12,21 @@ import 'focus_timer.dart';
 /// time away does not count. After a restart, a session the backend still
 /// has as running is cancelled, because the time in between can't be trusted;
 /// a paused one is restored. Nothing is ever awarded automatically.
+///
+/// While a session runs the screen is kept on, so the phone's screen timeout
+/// does not lock it and pause the session.
 class FocusController extends ChangeNotifier with WidgetsBindingObserver {
-  FocusController(this._sessions, {Duration Function()? monotonicClock})
-      : timer = FocusTimer(monotonicClock ?? _stopwatchClock());
+  FocusController(
+    this._sessions, {
+    Duration Function()? monotonicClock,
+    void Function(bool on)? keepScreenOn,
+  })  : timer = FocusTimer(monotonicClock ?? _stopwatchClock()),
+        _keepScreenOn = keepScreenOn ?? _wakelock;
+
+  /// Times to retry a completion the backend refused (usually because its
+  /// clock is a moment behind the phone's) before asking the user.
+  static const completionRetries = 3;
+  static const retryDelay = Duration(seconds: 2);
 
   /// Session length limits. The backend accepts 1 minute to 2 hours.
   static const minDuration = Duration(minutes: 1);
@@ -22,6 +35,11 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
 
   final SessionRepository _sessions;
   final FocusTimer timer;
+  final void Function(bool on) _keepScreenOn;
+  bool _screenOn = false;
+  int _lastShownSecond = -1;
+  int _retriesLeft = completionRetries;
+  Timer? _retry;
 
   // Kept as the two slider values, so 60 on the minutes slider stays 60.
   int _hours = defaultDuration.inHours;
@@ -33,7 +51,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   bool _disposed = false;
   String? _error;
   String? _notice;
-  int? _awardedPoints;
+  SessionAward? _award;
 
   int get selectedHours => _hours;
   int get selectedMinutes => _minutes;
@@ -56,8 +74,14 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   /// Something the user should know that is not a failure.
   String? get notice => _notice;
 
-  /// Points the backend confirmed for the last completed session.
-  int? get awardedPoints => _awardedPoints;
+  /// What the backend confirmed for the last completed session.
+  SessionAward? get award => _award;
+
+  static void _wakelock(bool on) {
+    // Best effort: without it the session still works, the screen may just
+    // turn off and pause it.
+    WakelockPlus.toggle(enable: on).catchError((Object _) {});
+  }
 
   static Duration Function() _stopwatchClock() {
     final watch = Stopwatch()..start();
@@ -106,6 +130,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> start() async {
     if (timer.phase != FocusPhase.idle || !selectionValid) return;
+    _retriesLeft = completionRetries;
     await _run(() async {
       _sessionId = await _sessions.startSession(selected);
       timer.start(selected);
@@ -164,13 +189,29 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       timer.markCompleting();
     }
     if (timer.phase != FocusPhase.completing) return;
+    var failed = false;
     await _run(() async {
-      _awardedPoints = await _sessions.completeSession(id);
+      try {
+        _award = await _sessions.completeSession(id);
+      } catch (_) {
+        failed = true;
+        rethrow;
+      }
       timer.markCompleted();
       _sessionId = null;
       _notice = null;
     }, failure: "Couldn't confirm your session, so no points yet. "
         'Check your connection and try again.');
+    // The backend's clock can be a moment behind; try again quietly before
+    // asking the user to.
+    if (failed && _retriesLeft > 0 && !_disposed) {
+      _retriesLeft--;
+      _error = null;
+      _notice = 'Confirming your session…';
+      _notify();
+      _retry?.cancel();
+      _retry = Timer(retryDelay, confirmCompletion);
+    }
   }
 
   /// Back to choosing a duration after a finished or cancelled session.
@@ -180,7 +221,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     timer.reset();
-    _awardedPoints = null;
+    _award = null;
     _error = null;
     _notify();
   }
@@ -217,8 +258,14 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
       if (timer.isDue) {
         confirmCompletion();
+        return;
       }
-      _notify();
+      // The display shows whole seconds: rebuild only when one passes.
+      final second = timer.remaining.inSeconds;
+      if (second != _lastShownSecond) {
+        _lastShownSecond = second;
+        _notify();
+      }
     });
   }
 
@@ -228,13 +275,22 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _notify() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    final on = timer.phase == FocusPhase.running ||
+        timer.phase == FocusPhase.completing;
+    if (on != _screenOn) {
+      _screenOn = on;
+      _keepScreenOn(on);
+    }
+    notifyListeners();
   }
 
   @override
   void dispose() {
     _disposed = true;
     _stopTicker();
+    _retry?.cancel();
+    if (_screenOn) _keepScreenOn(false);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

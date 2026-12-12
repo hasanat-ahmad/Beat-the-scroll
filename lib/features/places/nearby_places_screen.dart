@@ -3,6 +3,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/models/place.dart';
+import 'address_lookup.dart';
 import 'location_service.dart';
 import 'places_cache.dart';
 import 'place_details_screen.dart';
@@ -16,6 +17,7 @@ class NearbyPlacesScreen extends StatefulWidget {
     this.locate = currentCoordinates,
     this.placesService,
     this.cache = const PlacesCache(),
+    this.addresses,
   });
 
   final PlaceFavourites? favourites;
@@ -26,6 +28,9 @@ class NearbyPlacesScreen extends StatefulWidget {
   /// Last results kept on the device, shown when offline.
   final PlacesCache cache;
 
+  /// Fills in addresses OpenStreetMap doesn't list. Defaults to Nominatim.
+  final AddressLookup? addresses;
+
   @override
   State<NearbyPlacesScreen> createState() => _NearbyPlacesScreenState();
 }
@@ -34,6 +39,10 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
   http.Client? _client;
   late final _service =
       widget.placesService ?? PlacesService(_client = http.Client());
+  late final _addresses = widget.addresses ?? AddressLookup();
+
+  /// Addresses looked up per search, at most; the rest stay unlisted.
+  static const _maxLookups = 30;
   Coordinates? _position;
   Future<Coordinates>? _locating;
   PlaceCategory? _category;
@@ -58,6 +67,7 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
   @override
   void dispose() {
     _client?.close();
+    if (widget.addresses == null) _addresses.close();
     super.dispose();
   }
 
@@ -88,6 +98,7 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
         _loading = false;
       });
       _saveToCache(category, search);
+      _fillAddresses(request);
     } on LocationFailure catch (error) {
       // Permission problems need the user's action, so show them as errors.
       if (error.action == null &&
@@ -105,7 +116,10 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
     }
   }
 
-  Future<void> _saveToCache(PlaceCategory? category, PlacesSearch search) async {
+  Future<void> _saveToCache(
+    PlaceCategory? category,
+    PlacesSearch search,
+  ) async {
     try {
       await widget.cache.save(category, search);
     } catch (_) {
@@ -138,7 +152,53 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
       _error = null;
       _loading = false;
     });
+    _fillAddresses(request, offline: true);
     return true;
+  }
+
+  /// Fills in missing addresses, nearest place first, while this search is
+  /// still the one on screen. Offline, only saved addresses are used.
+  Future<void> _fillAddresses(int request, {bool offline = false}) async {
+    var lookups = 0;
+    for (final result in List.of(_places)) {
+      if (!mounted || request != _request) return;
+      final place = result.place;
+      if (place.address != null ||
+          place.latitude == null ||
+          place.longitude == null) {
+        continue;
+      }
+      String? address;
+      try {
+        address = await _addresses.saved(place.id);
+        if (address == null && !offline && lookups < _maxLookups) {
+          lookups++;
+          address = await _addresses.lookup(
+            place.id,
+            place.latitude!,
+            place.longitude!,
+          );
+        }
+      } on AddressLookupFailure {
+        // Offline or refused: keep the saved ones, stop asking.
+        offline = true;
+      } catch (_) {
+        continue;
+      }
+      if (address == null || !mounted || request != _request) continue;
+      final found = address;
+      setState(() {
+        _places = [
+          for (final r in _places)
+            r.place.id == place.id
+                ? (
+                    place: r.place.withAddress(found),
+                    distanceMeters: r.distanceMeters,
+                  )
+                : r,
+        ];
+      });
+    }
   }
 
   Future<Coordinates> _resolvePosition() async {
@@ -298,7 +358,7 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
               child: Text(
                 _places.isEmpty
                     ? 'No places found within ${_km(_radius)} for this '
-                        'category.'
+                          'category.'
                     : 'No places match your search.',
                 textAlign: TextAlign.center,
               ),
@@ -325,6 +385,7 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
                   distanceMeters: result.distanceMeters,
                   favourites: widget.favourites,
                   reviewBuilder: widget.reviewBuilder,
+                  addresses: _addresses,
                 ),
               ),
             ),
@@ -371,14 +432,25 @@ class _NearbyPlacesScreenState extends State<NearbyPlacesScreen> {
 
   static String _when(DateTime t) {
     final now = DateTime.now();
-    final time = '${t.hour.toString().padLeft(2, '0')}:'
+    final time =
+        '${t.hour.toString().padLeft(2, '0')}:'
         '${t.minute.toString().padLeft(2, '0')}';
     if (t.year == now.year && t.month == now.month && t.day == now.day) {
       return 'today at $time';
     }
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     return '${t.day} ${months[t.month - 1]} at $time';
   }

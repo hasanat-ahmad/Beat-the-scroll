@@ -13,11 +13,13 @@ class BeatTheScrollApp extends StatelessWidget {
     this.auth = const FirebaseAuthService(),
     this.profiles = const FirebaseProfileRepository(),
     this.sessions = const FirebaseSessionRepository(),
+    this.leaderboard = const FirebaseLeaderboardRepository(),
   });
 
   final AuthService auth;
   final ProfileRepository profiles;
   final SessionRepository sessions;
+  final LeaderboardRepository leaderboard;
 
   @override
   Widget build(BuildContext context) {
@@ -26,6 +28,7 @@ class BeatTheScrollApp extends StatelessWidget {
         Provider<AuthService>.value(value: auth),
         Provider<ProfileRepository>.value(value: profiles),
         Provider<SessionRepository>.value(value: sessions),
+        Provider<LeaderboardRepository>.value(value: leaderboard),
       ],
       child: MaterialApp(
         title: 'Beat the Scroll',

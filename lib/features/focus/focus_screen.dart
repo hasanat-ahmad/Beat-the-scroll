@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../app/theme.dart';
+import '../../core/contracts/contracts.dart';
 import '../../app/widgets/loading_view.dart';
 import 'focus_controller.dart';
 import 'focus_timer.dart';
@@ -65,7 +66,9 @@ class _FocusBody extends StatelessWidget {
                     Center(
                       child: SizedBox(
                         width: dial,
-                        child: TimerDial(left: showing, length: length),
+                        child: RepaintBoundary(
+                          child: TimerDial(left: showing, length: length),
+                        ),
                       ),
                     ),
                     const SizedBox(height: Space.xl - 4),
@@ -91,7 +94,7 @@ class _FocusBody extends StatelessWidget {
                     ],
                     if (phase == FocusPhase.completed) ...[
                       const SizedBox(height: Space.lg),
-                      _Result(points: focus.awardedPoints ?? 0),
+                      _Result(award: focus.award ?? const SessionAward(points: 0)),
                     ],
                     if (focus.error != null || focus.notice != null) ...[
                       const SizedBox(height: Space.md),
@@ -198,9 +201,11 @@ class _Actions extends StatelessWidget {
       FocusPhase.idle => FilledButton(
           onPressed: focus.selectionValid ? enabled(focus.start) : null,
           child: Text(
-            focus.selectionValid
-                ? 'Start ${formatLength(focus.selected)} session'
-                : 'Start session',
+            busy
+                ? 'Starting…'
+                : focus.selectionValid
+                    ? 'Start ${formatLength(focus.selected)} session'
+                    : 'Start session',
           ),
         ),
       FocusPhase.running => _Pair(
@@ -220,7 +225,7 @@ class _Actions extends StatelessWidget {
           ),
           primary: FilledButton(
             onPressed: enabled(focus.resume),
-            child: const Text('Resume'),
+            child: Text(busy ? 'Resuming…' : 'Resume'),
           ),
         ),
       FocusPhase.completing => FilledButton(
@@ -394,18 +399,34 @@ class _Message extends StatelessWidget {
 }
 
 class _Result extends StatelessWidget {
-  const _Result({required this.points});
+  const _Result({required this.award});
 
-  final int points;
+  final SessionAward award;
+
+  static String _points(int n) => '$n ${n == 1 ? 'point' : 'points'}';
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Semantics(
       liveRegion: true,
-      child: Text(
-        '$points ${points == 1 ? 'point' : 'points'} added',
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.titleMedium,
+      child: Column(
+        children: [
+          Text(
+            '${_points(award.points)} added',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium,
+          ),
+          if (award.goalBonus > 0) ...[
+            const SizedBox(height: Space.xs),
+            Text(
+              "You reached today's goal: ${_points(award.goalBonus)} extra.",
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ],
       ),
     );
   }

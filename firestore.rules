@@ -7,7 +7,9 @@ rules_version = '2';
 //   users/{uid}/sessions/{sessionId}          focus sessions (owner only)
 //   users/{uid}/private/activeSession         single in-progress session
 //   users/{uid}/favourites/{placeId}          saved places
+//   users/{uid}/goalDays/{yyyy-MM-dd}        daily goal bonus, once per day
 //   places/{placeId}/reviews/{uid}            one review per user per place
+//   leaderboard/{uid}                         public name and points
 //
 // Known limitation: without Cloud Functions, points are credited by the
 // client transaction. Rules bound what can be written but cannot fully prove
@@ -26,6 +28,57 @@ service cloud.firestore {
 
     function isInt(v) { return v is int; }
     function isNum(v) { return v is int || v is float; }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function sessionPath(uid, sessionId) {
+      return /databases/$(database)/documents/users/$(uid)/sessions/$(sessionId);
+    }
+
+    function goalDayPath(uid, day) {
+      return /databases/$(database)/documents/users/$(uid)/goalDays/$(day);
+    }
+
+    // True if this write completes [sessionId]: it was not completed before
+    // and is completed once the write (transaction) is applied.
+    function completesSession(uid, sessionId) {
+      return sessionId is string
+        && get(sessionPath(uid, sessionId)).data.status != 'completed'
+        && getAfter(sessionPath(uid, sessionId)).data.status == 'completed';
+    }
+
+    function two(n) { return n < 10 ? '0' + string(n) : string(n); }
+
+    // yyyy-MM-dd of a timestamp in Pakistan time (UTC+5).
+    function pktDay(t) {
+      let p = t + duration.value(5, 'h');
+      return string(p.year()) + '-' + two(p.month()) + '-' + two(p.day());
+    }
+
+    // The phone names the day; allow one day either side for clock skew
+    // around midnight.
+    function nearToday(day) {
+      return day == pktDay(request.time)
+        || day == pktDay(request.time - duration.value(1, 'd'))
+        || day == pktDay(request.time + duration.value(1, 'd'));
+    }
+
+    // Points may only go up with a session completed in the same write:
+    // by exactly its award, or by its award plus a one-point goal bonus
+    // whose goal-day document is created in the same write.
+    function validAward(uid) {
+      let sid = request.resource.data.lastSessionId;
+      let gained = request.resource.data.totalPoints - resource.data.totalPoints;
+      let day = request.resource.data.lastBonusDay;
+      return completesSession(uid, sid)
+        && (gained == getAfter(sessionPath(uid, sid)).data.awardedPoints
+          || (gained == getAfter(sessionPath(uid, sid)).data.awardedPoints + 1
+            && day is string
+            && !exists(goalDayPath(uid, day))
+            && getAfter(goalDayPath(uid, day)).data.sessionId == sid));
+    }
 
     // ---------- users ----------
     match /users/{uid} {
@@ -52,9 +105,8 @@ service cloud.firestore {
         && request.resource.data.dailyGoalMinutes >= 1
         && request.resource.data.dailyGoalMinutes <= 1440
         && isInt(request.resource.data.totalPoints)
-        && request.resource.data.totalPoints >= resource.data.totalPoints
-        // A single session can award at most 120 points.
-        && request.resource.data.totalPoints - resource.data.totalPoints <= 120
+        && (request.resource.data.totalPoints == resource.data.totalPoints
+            || validAward(uid))
         && request.resource.data.createdAt == resource.data.createdAt;
 
       allow delete: if false;
@@ -111,6 +163,26 @@ service cloud.firestore {
           );
 
         allow delete: if false;
+      }
+
+      // ---------- goalDays ----------
+      // Created once per day, with the session that reached the goal.
+      // Rules can't sum the day's sessions (no queries), so whether the goal
+      // was really reached is checked by the app; this caps the bonus at one
+      // point per day and ties it to a real completion.
+      match /goalDays/{day} {
+        allow read: if isOwner(uid);
+
+        allow create: if isOwner(uid)
+          && nearToday(day)
+          && request.resource.data.keys().hasOnly(
+               ['sessionId', 'points', 'goalMinutes', 'awardedAt'])
+          && request.resource.data.points == 1
+          && isInt(request.resource.data.goalMinutes)
+          && request.resource.data.awardedAt == request.time
+          && completesSession(uid, request.resource.data.sessionId);
+
+        allow update, delete: if false;
       }
 
       // ---------- private/activeSession ----------
@@ -172,6 +244,24 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
 
       allow delete: if isOwner(uid);
+    }
+
+    // ---------- leaderboard ----------
+    // Anyone signed in can read names and points. An entry must equal its
+    // owner's profile after the write, so it can't claim extra points.
+    match /leaderboard/{uid} {
+      allow read: if signedIn();
+
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(
+             ['displayName', 'totalPoints', 'updatedAt'])
+        && request.resource.data.displayName
+             == getAfter(userPath(uid)).data.displayName
+        && request.resource.data.totalPoints
+             == getAfter(userPath(uid)).data.totalPoints
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
     }
 
     // Deny everything else.

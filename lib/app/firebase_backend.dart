@@ -6,6 +6,7 @@ import '../core/contracts/contracts.dart';
 import '../core/models/place.dart';
 import '../data/firebase/auth_repository.dart';
 import '../data/firebase/favourites_repository.dart';
+import '../data/firebase/leaderboard_repository.dart' as fb;
 import '../data/firebase/session_repository.dart' as fb;
 import '../data/firebase/user_repository.dart';
 import '../data/models/favourite_place.dart';
@@ -56,20 +57,21 @@ class FirebaseSessionRepository implements SessionRepository {
   fb.SessionRepository get _repo => fb.SessionRepository.instance;
 
   @override
-  Future<String> startSession(Duration duration) async =>
-      (await _repo.startSession(duration.inSeconds)).id;
+  Future<String> startSession(Duration duration) =>
+      _repo.beginSession(duration.inSeconds);
 
   @override
-  Future<void> pauseSession(String sessionId) => _repo.pauseSession(sessionId);
+  Future<void> pauseSession(String sessionId) => _repo.markPaused(sessionId);
 
   @override
-  Future<void> resumeSession(String sessionId) =>
-      _repo.resumeSession(sessionId);
+  Future<void> resumeSession(String sessionId) => _repo.markResumed(sessionId);
 
   /// Danial's completion is idempotent: a repeat returns the stored award.
   @override
-  Future<int> completeSession(String sessionId) async =>
-      (await _repo.completeSession(sessionId)).awardedPoints;
+  Future<SessionAward> completeSession(String sessionId) async {
+    final award = await _repo.completeWithAward(sessionId);
+    return SessionAward(points: award.points, goalBonus: award.goalBonus);
+  }
 
   @override
   Future<void> cancelSession(String sessionId) =>
@@ -118,6 +120,43 @@ class FirebaseSessionRepository implements SessionRepository {
             SessionStatus.active,
         },
       );
+}
+
+class FirebaseLeaderboardRepository implements LeaderboardRepository {
+  const FirebaseLeaderboardRepository();
+
+  static fb.LeaderboardRepository get _repo => fb.LeaderboardRepository.instance;
+
+  @override
+  Stream<List<LeaderboardEntry>> watchTop() => _repo.watchTop().map(
+        (rows) => [
+          for (final r in rows)
+            LeaderboardEntry(
+              uid: r.uid,
+              displayName: r.displayName,
+              totalPoints: r.totalPoints,
+            ),
+        ],
+      );
+
+  @override
+  Future<void> publishMine() => _repo.publishMine();
+
+  @override
+  Future<Achievements> fetchAchievements(int points) async {
+    final results = await Future.wait([
+      _repo.rankFor(points),
+      _repo.size(),
+      _repo.completedSessions(),
+      _repo.goalDays(),
+    ]);
+    return Achievements(
+      rank: results[0],
+      people: results[1],
+      completedSessions: results[2],
+      goalDays: results[3],
+    );
+  }
 }
 
 /// Haseeb's favourites hook, backed by Danial's favourites repository.

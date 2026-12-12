@@ -27,4 +27,15 @@ class Place {
   final double? latitude;
   final double? longitude;
   final String? openingHours;
+
+  /// A copy with [address] filled in.
+  Place withAddress(String address) => Place(
+        id: id,
+        name: name,
+        category: category,
+        address: address,
+        latitude: latitude,
+        longitude: longitude,
+        openingHours: openingHours,
+      );
 }
