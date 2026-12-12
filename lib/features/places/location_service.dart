@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -39,11 +40,20 @@ Future<Coordinates> currentCoordinates() async {
       throw denied;
     }
 
+    const timeout = Duration(seconds: 15);
+    // Android's location service can use device GPS without Google Location Accuracy.
+    final settings = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? AndroidSettings(
+            forceLocationManager: true,
+            accuracy: LocationAccuracy.high,
+            timeLimit: timeout,
+          )
+        : const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: timeout,
+          );
     final position = await Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        timeLimit: Duration(seconds: 15),
-      ),
+      locationSettings: settings,
     );
     return (latitude: position.latitude, longitude: position.longitude);
   } on TimeoutException {
