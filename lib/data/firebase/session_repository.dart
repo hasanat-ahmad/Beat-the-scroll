@@ -13,19 +13,6 @@ class SessionException implements Exception {
   String toString() => message;
 }
 
-/// What a completed session earned.
-class SessionAward {
-  const SessionAward({required this.points, required this.goalBonus});
-
-  /// One point per planned minute.
-  final int points;
-
-  /// Points for reaching the daily goal with this session (0 or
-  /// [SessionRepository.goalBonusPoints]); once per day.
-  final int goalBonus;
-
-  int get total => points + goalBonus;
-}
 
 /// Focus session lifecycle with exactly-once reward crediting.
 ///
@@ -50,12 +37,6 @@ class SessionRepository {
   static const int minimumDurationSeconds = 60;
   static const int maximumDurationSeconds = 120 * 60;
 
-  /// Extra points for reaching the daily goal, at most once per day.
-  static const int goalBonusPoints = 1;
-
-  /// Days are counted in Pakistan time (UTC+5), like the dashboard.
-  static const Duration dayOffset = Duration(hours: 5);
-
   String get _uid => FirebaseAuth.instance.currentUser!.uid;
   CollectionReference<Map<String, dynamic>> get _sessions =>
       _db.collection('users').doc(_uid).collection('sessions');
@@ -63,23 +44,8 @@ class SessionRepository {
       _db.collection('users').doc(_uid).collection('private').doc('activeSession');
   DocumentReference<Map<String, dynamic>> get _profileRef =>
       _db.collection('users').doc(_uid);
-  DocumentReference<Map<String, dynamic>> _goalDayRef(String day) =>
-      _profileRef.collection('goalDays').doc(day);
   DocumentReference<Map<String, dynamic>> get _leaderboardRef =>
       _db.collection('leaderboard').doc(_uid);
-
-  /// `yyyy-MM-dd` of the Pakistan-time day containing [now].
-  static String dayId(DateTime now) {
-    final t = now.toUtc().add(dayOffset);
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${t.year}-${two(t.month)}-${two(t.day)}';
-  }
-
-  /// Start of the Pakistan-time day containing [now], as a UTC instant.
-  static DateTime startOfDay(DateTime now) {
-    final t = now.toUtc().add(dayOffset);
-    return DateTime.utc(t.year, t.month, t.day).subtract(dayOffset);
-  }
 
   Stream<List<StudySession>> watchSessions({int limit = 50}) => _sessions
       .orderBy('startedAt', descending: true)
@@ -185,38 +151,27 @@ class SessionRepository {
   /// The transaction re-reads the session status, so double taps or replayed
   /// requests can never award the same session twice.
   Future<StudySession> completeSession(String sessionId) async {
-    await completeWithAward(sessionId);
+    await completeForPoints(sessionId);
     return _readSession(sessionId);
   }
 
-  /// Completes a session and returns what it earned, including the daily
-  /// goal bonus. In the same transaction it updates the user's public
+  /// Completes a session and returns the points it earned, without reading
+  /// it back. In the same transaction it updates the user's public
   /// leaderboard entry. A repeated call returns the stored award.
-  Future<SessionAward> completeWithAward(String sessionId) async {
+  Future<int> completeForPoints(String sessionId) async {
     // Fast idempotent path: a retried completion (e.g. lost reply) returns the
     // stored award instead of failing.
     final pre = await _sessions.doc(sessionId).get();
     if (!pre.exists) throw SessionException('Session not found.');
     final preSession = StudySession.fromDoc(pre);
     if (preSession.status == SessionStatus.completed) {
-      return SessionAward(
-        points: preSession.awardedPoints,
-        goalBonus: await _bonusFor(sessionId),
-      );
+      return preSession.awardedPoints;
     }
     if (preSession.status == SessionStatus.cancelled) {
       throw SessionException('This session was cancelled.');
     }
 
-    // Minutes already completed today. Queries can't run inside a client
-    // transaction; the goalDays document below still makes the bonus
-    // once-per-day even if two completions race.
-    final now = DateTime.now();
-    final today = dayId(now);
-    final minutesBefore = await _completedMinutesSince(startOfDay(now),
-        except: sessionId);
-
-    var award = const SessionAward(points: 0, goalBonus: 0);
+    var awarded = 0;
     await _db.runTransaction((tx) async {
       final sessionRef = _sessions.doc(sessionId);
       final session = await tx.get(sessionRef);
@@ -226,10 +181,7 @@ class SessionRepository {
       final status = data['status'] as String?;
       // Idempotent inside the transaction too (race with a concurrent call).
       if (status == 'completed') {
-        award = SessionAward(
-          points: (data['awardedPoints'] as num?)?.toInt() ?? 0,
-          goalBonus: 0,
-        );
+        awarded = (data['awardedPoints'] as num?)?.toInt() ?? 0;
         return;
       }
       if (status == 'cancelled') {
@@ -261,15 +213,11 @@ class SessionRepository {
       }
 
       final profile = await tx.get(_profileRef);
-      final goalDay = await tx.get(_goalDayRef(today));
       final profileData = profile.data() ?? const <String, dynamic>{};
       final points = (profileData['totalPoints'] as num?)?.toInt() ?? 0;
-      final goal = (profileData['dailyGoalMinutes'] as num?)?.toInt() ?? 60;
 
       final earned = planned ~/ 60;
-      final reachesGoal = minutesBefore + earned >= goal;
-      final bonus = !goalDay.exists && reachesGoal ? goalBonusPoints : 0;
-      final newTotal = points + earned + bonus;
+      final newTotal = points + earned;
 
       tx.update(sessionRef, {
         'status': 'completed',
@@ -277,20 +225,11 @@ class SessionRepository {
         'awardedPoints': earned,
         'completedAt': FieldValue.serverTimestamp(),
       });
-      if (bonus > 0) {
-        tx.set(_goalDayRef(today), {
-          'sessionId': sessionId,
-          'points': bonus,
-          'goalMinutes': goal,
-          'awardedAt': FieldValue.serverTimestamp(),
-        });
-      }
       // Rules accept a points increase only alongside the completion of
-      // [lastSessionId] in this same write (and the goal day for a bonus).
+      // [lastSessionId] in this same write.
       tx.update(_profileRef, {
         'totalPoints': newTotal,
         'lastSessionId': sessionId,
-        'lastBonusDay': bonus > 0 ? today : null,
       });
       tx.set(_leaderboardRef, {
         'displayName': profileData['displayName'] ?? 'Student',
@@ -298,32 +237,9 @@ class SessionRepository {
         'updatedAt': FieldValue.serverTimestamp(),
       });
       tx.delete(_activeRef);
-      award = SessionAward(points: earned, goalBonus: bonus);
+      awarded = earned;
     });
-    return award;
-  }
-
-  Future<int> _completedMinutesSince(DateTime start, {String? except}) async {
-    // Single-field range query: works without a composite index.
-    final snap = await _sessions
-        .where('completedAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
-        .get();
-    var seconds = 0;
-    for (final doc in snap.docs) {
-      if (doc.id == except || doc.data()['status'] != 'completed') continue;
-      seconds += (doc.data()['durationSeconds'] as num?)?.toInt() ?? 0;
-    }
-    return seconds ~/ 60;
-  }
-
-  Future<int> _bonusFor(String sessionId) async {
-    final snap = await _profileRef
-        .collection('goalDays')
-        .where('sessionId', isEqualTo: sessionId)
-        .limit(1)
-        .get();
-    if (snap.docs.isEmpty) return 0;
-    return (snap.docs.first.data()['points'] as num?)?.toInt() ?? 0;
+    return awarded;
   }
 
   /// Cancels a session without awarding points.

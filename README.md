@@ -13,11 +13,20 @@ competition at COMSATS Abbottabad.
 |---|---|---|
 | Focus timer | Sessions from 1 minute to 2 hours, set with hours and minutes sliders; start, pause, resume and cancel. The screen stays on while a session runs | Built |
 | Dashboard | Today's minutes against the daily goal, sessions today, lifetime points, first-session badge, editable goal | Built |
-| Daily goal bonus | One extra point the first time each day that completed sessions reach the daily goal | Built |
-| Leaderboard | Everyone's points, highest first, and your own record: rank, points, sessions completed, daily goals reached, badge | Built |
+| Leaderboard | Everyone's points, highest first, and your own record: rank, points, sessions completed, badge | Built |
 | Accounts | Email and password or Google sign-in, registration, sign-out | Built |
 | Nearby places | Libraries, study centres and cafés near you, sorted by distance, with search and category filters | Built |
 | Favourites and reviews | Save places, rate and review them | Built |
+
+## Screenshots
+
+Taken on a Pixel 7a running the release build.
+
+| | | |
+|---|---|---|
+| ![Sign in](docs/screenshots/01-login.png) | ![Today](docs/screenshots/02-dashboard.png) | ![Focus](docs/screenshots/03-focus.png) |
+| ![Session running](docs/screenshots/04-focus-running.png) | ![Session complete](docs/screenshots/05-session-complete.png) | ![Leaderboard](docs/screenshots/06-leaderboard.png) |
+| ![Nearby places](docs/screenshots/07-nearby-places.png) | ![Place details and reviews](docs/screenshots/08-place-details.png) | ![Favourites](docs/screenshots/09-favourites.png) |
 
 ## Setup
 
@@ -49,7 +58,7 @@ No service-account keys are committed, and none are needed to run the app.
 ### Deploying the security rules
 
 The app needs the rules in `firestore.rules`. Without them, completing a
-session is refused, because the leaderboard and goal bonus writes are denied.
+session is refused, because the leaderboard write is denied.
 Deploy them with an account that has access to the Firebase project:
 
 ```bash
@@ -118,12 +127,11 @@ places screens. Tests swap in an in-memory backend instead.
 | `users/{uid}/sessions/{sessionId}` | durationSeconds, startedAt, completedAt, runningSeconds, status, awardedPoints |
 | `users/{uid}/private/activeSession` | sessionId, state, lastResumedAt, accumulatedSeconds |
 | `users/{uid}/favourites/{placeId}` | name, address, latitude, longitude, category, savedAt |
-| `users/{uid}/goalDays/{yyyy-MM-dd}` | sessionId, points, goalMinutes, awardedAt |
 | `places/{placeId}/reviews/{uid}` | uid, rating, text, updatedAt |
 | `leaderboard/{uid}` | displayName, totalPoints, updatedAt |
 
-`users/{uid}` also keeps `lastSessionId` and `lastBonusDay`, which the rules
-use to check where new points came from.
+`users/{uid}` also keeps `lastSessionId`, which the rules use to check where
+new points came from.
 
 ### How a focus session earns points
 
@@ -131,8 +139,6 @@ use to check where new points came from.
   unfinished sessions earn nothing.
 - The timer measures time on a monotonic clock, so changing the phone's clock
   has no effect.
-- Reaching the daily goal adds one bonus point, once per day (Pakistan
-  time). It is given with the session that reaches the goal.
 - The screen stays on while a session runs, so the phone's screen timeout
   does not lock it. Leaving the app or locking the phone pauses the session,
   and time away does not count.
@@ -152,8 +158,7 @@ rules (`firestore.rules`):
   ahead does not help.
 - A completed session's points must equal its planned minutes. A profile's
   points can only go up together with a session completed in the same
-  transaction: by that session's points, or by one more when a goal-day
-  record is created for the bonus. Each day can have one goal-day record.
+  transaction, and only by that session's points.
 - A leaderboard entry must match its owner's profile, so it can't show
   points the profile doesn't have. Anyone signed in can read names and
   points; nothing else about other users is readable.
@@ -176,15 +181,15 @@ flutter test
 Unit tests cover the timer states, the day boundary and goal cap, the reward
 rules (exactly-once credit, no early completion, nothing for cancelled
 sessions, one active session), sign-in validation, clock-skew handling and
-places parsing, filtering and sorting, the daily goal bonus, leaderboard
-ranking and address formatting. Widget tests cover navigation, daily-goal
+places parsing, filtering and sorting, leaderboard ranking and address
+formatting. Widget tests cover navigation, daily-goal
 validation, the leaderboard, keeping the screen on, and the places list.
 Backend tests use an in-memory stand-in (`test/support/fake_backend.dart`).
 
-The rules for points, the goal bonus and the leaderboard were checked against
-the Firestore emulator: repeated completion, points without a completion, a
-second bonus on the same day, a bonus without its goal-day record, an inflated
-leaderboard entry and writes to another user's entry are all refused.
+The rules for points and the leaderboard were checked against the Firestore
+emulator: repeated completion, points without a completion, extra points on a
+completion, an inflated leaderboard entry and writes to another user's entry
+are all refused.
 
 ## Known limitations
 
@@ -196,9 +201,6 @@ leaderboard entry and writes to another user's entry are all refused.
   running time saved with a session is calculated by the app. The server's
   clock check stops a session finishing early, but a modified app could hide
   pauses. Server functions would close this gap.
-- **The goal bonus trusts the app's sum of today's minutes.** Security rules
-  can't add up a day's sessions, so they limit the bonus to one point a day,
-  given with a real completed session, rather than proving the goal was met.
 - **Leaderboard names are public.** Other users see your display name and
   points.
 - **Session length.** Sessions run from 1 minute to 2 hours; the backend

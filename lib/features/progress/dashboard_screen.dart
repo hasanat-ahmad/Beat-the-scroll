@@ -186,7 +186,7 @@ class _DashboardBody extends StatelessWidget {
                     const SizedBox(height: Space.xxl),
                     Semantics(
                       label: '${progress.minutesToday} of '
-                          '${progress.goalMinutes} minutes studied today',
+                          '${progress.goalMinutes} ${progress.goalMinutes == 1 ? 'minute' : 'minutes'} studied today',
                       excludeSemantics: true,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -202,7 +202,8 @@ class _DashboardBody extends StatelessWidget {
                               const SizedBox(width: Space.sm + 2),
                               Flexible(
                                 child: Text(
-                                  'of ${progress.goalMinutes} minutes',
+                                  'of ${progress.goalMinutes} '
+                                  '${progress.goalMinutes == 1 ? 'minute' : 'minutes'}',
                                   style: theme.textTheme.titleMedium
                                       ?.copyWith(color: muted),
                                 ),
@@ -389,7 +390,8 @@ class _GoalRow extends StatelessWidget {
     try {
       await repo.setDailyGoal(minutes);
       messenger.showSnackBar(
-        SnackBar(content: Text('Daily goal set to $minutes minutes.')),
+        SnackBar(content: Text('Daily goal set to $minutes '
+            '${minutes == 1 ? 'minute' : 'minutes'}.')),
       );
     } catch (_) {
       messenger.showSnackBar(

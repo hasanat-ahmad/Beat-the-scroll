@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hackathon/core/contracts/contracts.dart';
 import 'support/fake_backend.dart';
 
 // Checks the fixture honours the contract the UI relies on, so the Firebase
@@ -16,8 +15,8 @@ void main() {
   test('credits a completed session exactly once', () async {
     final id = await backend.startSession(const Duration(minutes: 25));
     now = now.add(const Duration(minutes: 25));
-    expect((await backend.completeSession(id)).points, 25);
-    expect((await backend.completeSession(id)).points, 25);
+    expect(await backend.completeSession(id), 25);
+    expect(await backend.completeSession(id), 25);
     final profile = await backend.watchProfile().first;
     expect(profile.totalPoints, 25);
   });
@@ -44,25 +43,5 @@ void main() {
       () => backend.startSession(const Duration(minutes: 25)),
       throwsStateError,
     );
-  });
-
-  test('reaching the daily goal adds one bonus point, once a day', () async {
-    await backend.setDailyGoal(50);
-    Future<SessionAward> run() async {
-      final id = await backend.startSession(const Duration(minutes: 25));
-      now = now.add(const Duration(minutes: 25));
-      return backend.completeSession(id);
-    }
-
-    expect((await run()).goalBonus, 0); // 25 of 50
-    final reached = await run(); // 50 of 50
-    expect(reached.goalBonus, 1);
-    expect(reached.total, 26);
-    expect((await run()).goalBonus, 0); // already given today
-    expect((await backend.watchProfile().first).totalPoints, 76);
-
-    now = now.add(const Duration(days: 1));
-    await run();
-    expect((await run()).goalBonus, 1); // a new day
   });
 }

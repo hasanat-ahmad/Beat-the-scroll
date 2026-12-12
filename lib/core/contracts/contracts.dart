@@ -58,20 +58,6 @@ class FocusSession {
   final int awardedPoints;
 }
 
-/// What a completed session earned.
-class SessionAward {
-  const SessionAward({required this.points, this.goalBonus = 0});
-
-  /// One point per planned minute.
-  final int points;
-
-  /// Extra points for reaching the daily goal; 0 if not reached or already
-  /// given today.
-  final int goalBonus;
-
-  int get total => points + goalBonus;
-}
-
 /// leaderboard/{uid}: public name and points.
 class LeaderboardEntry {
   const LeaderboardEntry({
@@ -91,7 +77,6 @@ class Achievements {
     required this.rank,
     required this.people,
     required this.completedSessions,
-    required this.goalDays,
   });
 
   /// 1-based position by points.
@@ -100,9 +85,6 @@ class Achievements {
   /// How many people are on the leaderboard.
   final int people;
   final int completedSessions;
-
-  /// Days on which the daily goal was reached.
-  final int goalDays;
 }
 
 enum ActiveSessionState { running, paused }
@@ -145,11 +127,10 @@ abstract interface class SessionRepository {
 
   Future<void> resumeSession(String sessionId);
 
-  /// Validates the running time and credits points exactly once, plus the
-  /// daily goal bonus when this session reaches today's goal (once a day).
-  /// Calling it again for a completed session returns the same award
-  /// without crediting it twice.
-  Future<SessionAward> completeSession(String sessionId);
+  /// Validates the running time and credits points exactly once.
+  /// Calling it again for a completed session returns the same points
+  /// without crediting them twice.
+  Future<int> completeSession(String sessionId);
 
   /// A cancelled session never earns points.
   Future<void> cancelSession(String sessionId);
@@ -164,9 +145,6 @@ abstract interface class SessionRepository {
 
 /// Points of everyone who uses the app, highest first.
 abstract interface class LeaderboardRepository {
-  /// Extra points for reaching the daily goal, once a day.
-  static const goalBonusPoints = 1;
-
   Stream<List<LeaderboardEntry>> watchTop();
 
   /// Publishes the user's name and points if their entry is missing or out

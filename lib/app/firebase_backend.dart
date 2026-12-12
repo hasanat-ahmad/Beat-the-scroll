@@ -68,10 +68,8 @@ class FirebaseSessionRepository implements SessionRepository {
 
   /// Danial's completion is idempotent: a repeat returns the stored award.
   @override
-  Future<SessionAward> completeSession(String sessionId) async {
-    final award = await _repo.completeWithAward(sessionId);
-    return SessionAward(points: award.points, goalBonus: award.goalBonus);
-  }
+  Future<int> completeSession(String sessionId) =>
+      _repo.completeForPoints(sessionId);
 
   @override
   Future<void> cancelSession(String sessionId) =>
@@ -148,13 +146,11 @@ class FirebaseLeaderboardRepository implements LeaderboardRepository {
       _repo.rankFor(points),
       _repo.size(),
       _repo.completedSessions(),
-      _repo.goalDays(),
     ]);
     return Achievements(
       rank: results[0],
       people: results[1],
       completedSessions: results[2],
-      goalDays: results[3],
     );
   }
 }

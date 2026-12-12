@@ -88,10 +88,4 @@ class LeaderboardRepository {
         .get();
     return snap.count ?? 0;
   }
-
-  /// Days on which the daily goal was reached.
-  Future<int> goalDays() async {
-    final snap = await _profileRef.collection('goalDays').count().get();
-    return snap.count ?? 0;
-  }
 }

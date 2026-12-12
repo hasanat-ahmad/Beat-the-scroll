@@ -34,10 +34,6 @@ class DevFixtureBackend
   );
   final List<FocusSession> _sessions = [];
 
-  /// Pakistan-time days on which the goal bonus was given.
-  final Set<String> _goalDays = {};
-  final Map<String, int> _bonusBySession = {};
-
   /// Other people on the leaderboard.
   final List<LeaderboardEntry> others = [
     const LeaderboardEntry(uid: 'u-sara', displayName: 'Sara', totalPoints: 140),
@@ -147,17 +143,14 @@ class DevFixtureBackend
   }
 
   @override
-  Future<SessionAward> completeSession(String sessionId) async {
+  Future<int> completeSession(String sessionId) async {
     final index = _sessions.indexWhere((s) => s.id == sessionId);
     if (index < 0) throw StateError('Unknown session.');
     final existing = _sessions[index];
 
     // Exactly once: a repeated request returns the original award.
     if (existing.status == SessionStatus.completed) {
-      return SessionAward(
-        points: existing.awardedPoints,
-        goalBonus: _bonusBySession[sessionId] ?? 0,
-      );
+      return existing.awardedPoints;
     }
     if (existing.status == SessionStatus.cancelled) {
       throw StateError('This session was cancelled and earns no points.');
@@ -171,29 +164,8 @@ class DevFixtureBackend
       throw StateError('This session has not run for its full length yet.');
     }
 
-    // One point per completed planned minute, plus the daily goal bonus the
-    // first time today's completed minutes reach the goal.
+    // One point per completed planned minute.
     final points = a.duration.inMinutes;
-    final now = _clock().toUtc();
-    final day = _dayId(now);
-    final dayStart = _startOfDay(now);
-    var before = 0;
-    for (final s in _sessions) {
-      final at = s.completedAt;
-      if (s.status == SessionStatus.completed &&
-          at != null &&
-          !at.isBefore(dayStart)) {
-        before += s.durationSeconds ~/ 60;
-      }
-    }
-    final bonus = !_goalDays.contains(day) &&
-            before + points >= _profile.dailyGoalMinutes
-        ? LeaderboardRepository.goalBonusPoints
-        : 0;
-    if (bonus > 0) {
-      _goalDays.add(day);
-      _bonusBySession[sessionId] = bonus;
-    }
     _sessions[index] = FocusSession(
       id: existing.id,
       durationSeconds: existing.durationSeconds,
@@ -208,12 +180,12 @@ class DevFixtureBackend
       uid: _profile.uid,
       displayName: _profile.displayName,
       dailyGoalMinutes: _profile.dailyGoalMinutes,
-      totalPoints: _profile.totalPoints + points + bonus,
+      totalPoints: _profile.totalPoints + points,
     );
     _emitSessions();
     _profileCtrl.add(_profile);
     _boardCtrl.add(_board());
-    return SessionAward(points: points, goalBonus: bonus);
+    return points;
   }
 
   @override
@@ -251,7 +223,6 @@ class DevFixtureBackend
       people: board.length,
       completedSessions:
           _sessions.where((s) => s.status == SessionStatus.completed).length,
-      goalDays: _goalDays.length,
     );
   }
 
@@ -263,16 +234,6 @@ class DevFixtureBackend
           totalPoints: _profile.totalPoints,
         ),
       ]..sort((a, b) => b.totalPoints.compareTo(a.totalPoints));
-
-  static const _offset = Duration(hours: 5);
-
-  static DateTime _startOfDay(DateTime now) {
-    final t = now.toUtc().add(_offset);
-    return DateTime.utc(t.year, t.month, t.day).subtract(_offset);
-  }
-
-  static String _dayId(DateTime now) =>
-      _startOfDay(now).add(_offset).toIso8601String().substring(0, 10);
 
   // ------------------------------------------------------------------------
 

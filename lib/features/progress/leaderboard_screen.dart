@@ -33,11 +33,9 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   void _load() {
     final repo = context.read<LeaderboardRepository>();
     _top = repo.watchTop();
-    // Publish first, so a new entry counts in the rank and the list.
-    _mine = repo
-        .publishMine()
-        .catchError((Object _) {})
-        .then((_) => repo.fetchAchievements(widget.points));
+    // In parallel: the list updates itself once the entry is published.
+    repo.publishMine().catchError((Object _) {});
+    _mine = repo.fetchAchievements(widget.points);
   }
 
   void _retry() => setState(_load);
@@ -119,8 +117,6 @@ class _Body extends StatelessWidget {
         const Divider(),
         _Line(label: 'Sessions completed', value: '${mine.completedSessions}'),
         const Divider(),
-        _Line(label: 'Daily goals reached', value: '${mine.goalDays}'),
-        const Divider(),
         _Line(
           label: 'First focus badge',
           value: mine.completedSessions > 0 ? 'Earned' : 'Not yet',
@@ -130,9 +126,7 @@ class _Body extends StatelessWidget {
         Text('Everyone', style: theme.textTheme.titleMedium),
         const SizedBox(height: Space.xs),
         Text(
-          'One point for every focused minute, and '
-          '${LeaderboardRepository.goalBonusPoints} more each day you '
-          'reach your goal.',
+          'One point for every minute of a completed session.',
           style: theme.textTheme.bodySmall?.copyWith(color: muted),
         ),
         const SizedBox(height: Space.sm),

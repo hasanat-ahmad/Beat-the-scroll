@@ -51,7 +51,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   bool _disposed = false;
   String? _error;
   String? _notice;
-  SessionAward? _award;
+  int? _awardedPoints;
 
   int get selectedHours => _hours;
   int get selectedMinutes => _minutes;
@@ -74,8 +74,8 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
   /// Something the user should know that is not a failure.
   String? get notice => _notice;
 
-  /// What the backend confirmed for the last completed session.
-  SessionAward? get award => _award;
+  /// Points the backend confirmed for the last completed session.
+  int? get awardedPoints => _awardedPoints;
 
   static void _wakelock(bool on) {
     // Best effort: without it the session still works, the screen may just
@@ -192,7 +192,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
     var failed = false;
     await _run(() async {
       try {
-        _award = await _sessions.completeSession(id);
+        _awardedPoints = await _sessions.completeSession(id);
       } catch (_) {
         failed = true;
         rethrow;
@@ -221,7 +221,7 @@ class FocusController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     timer.reset();
-    _award = null;
+    _awardedPoints = null;
     _error = null;
     _notify();
   }

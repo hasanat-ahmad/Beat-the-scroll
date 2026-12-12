@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
@@ -25,9 +27,28 @@ class _ReviewSectionState extends State<ReviewSection> {
   bool _loading = false;
   bool _prefilled = false;
   String? _error;
+  StreamSubscription<PlaceReview?>? _mine;
+
+  @override
+  void initState() {
+    super.initState();
+    // Pre-fill the form once with the user's existing review. setState so
+    // the stars redraw with the saved rating, not only the text.
+    _mine = ReviewsRepository.instance
+        .watchMyReview(widget.placeId)
+        .listen((mine) {
+      if (mine == null || _prefilled || !mounted) return;
+      setState(() {
+        _prefilled = true;
+        _rating = mine.rating;
+        _text.text = mine.text;
+      });
+    }, onError: (Object _) {});
+  }
 
   @override
   void dispose() {
+    _mine?.cancel();
     _text.dispose();
     super.dispose();
   }
@@ -70,20 +91,6 @@ class _ReviewSectionState extends State<ReviewSection> {
         Text('Reviews', style: theme.textTheme.titleMedium),
         const SizedBox(height: 8),
 
-        // Pre-fill the form once with the user's existing review.
-        StreamBuilder<PlaceReview?>(
-          stream: ReviewsRepository.instance.watchMyReview(widget.placeId),
-          builder: (context, snapshot) {
-            final mine = snapshot.data;
-            if (mine != null && !_prefilled) {
-              _prefilled = true;
-              _rating = mine.rating;
-              _text.text = mine.text;
-            }
-            return const SizedBox.shrink();
-          },
-        ),
-
         Form(
           key: _formKey,
           child: Column(
@@ -99,7 +106,7 @@ class _ReviewSectionState extends State<ReviewSection> {
                         : () => setState(() => _rating = star),
                     icon: Icon(
                       star <= _rating ? Icons.star : Icons.star_border,
-                      color: Colors.amber,
+                      color: theme.colorScheme.tertiary,
                     ),
                   );
                 }),
@@ -187,7 +194,7 @@ class _ReviewTile extends StatelessWidget {
               (i) => Icon(
                 i < review.rating ? Icons.star : Icons.star_border,
                 size: 16,
-                color: Colors.amber,
+                color: Theme.of(context).colorScheme.tertiary,
               ),
             ),
             const SizedBox(width: 8),

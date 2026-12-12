@@ -75,6 +75,6 @@ class DailyProgress {
       return 'Nothing logged yet today. One 25-minute session is a good start.';
     }
     return '$minutesLeft ${minutesLeft == 1 ? 'minute' : 'minutes'} '
-        "left to reach today's goal and its bonus point.";
+        "left to reach today's goal.";
   }
 }
