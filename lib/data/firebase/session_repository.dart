@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/study_session.dart';
+import 'session_time.dart';
 
 /// Raised when a session operation is not allowed in the current state.
 class SessionException implements Exception {
@@ -102,14 +103,14 @@ class SessionRepository {
       // Server timestamp of the last resume anchors the interval; the local
       // clock only advances it. Rules require server timestamps on writes.
       final elapsed =
-          last == null ? 0 : DateTime.now().difference(last).inSeconds;
+          clampedElapsedSeconds(lastResumedAt: last, now: DateTime.now());
       final running = (session.data()?['runningSeconds'] as num?)?.toInt() ?? 0;
-      final newRunning = running + (elapsed < 0 ? 0 : elapsed);
+      final newRunning = running + elapsed;
 
       tx.update(session.reference, {'runningSeconds': newRunning});
       tx.update(_activeRef, {
         'state': 'paused',
-        'accumulatedSeconds': accumulated + (elapsed < 0 ? 0 : elapsed),
+        'accumulatedSeconds': accumulated + elapsed,
         'lastResumedAt': null,
       });
     });
@@ -167,9 +168,7 @@ class SessionRepository {
           active.data()?['sessionId'] == sessionId) {
         final last =
             (active.data()?['lastResumedAt'] as Timestamp?)?.toDate();
-        final elapsed =
-            last == null ? 0 : DateTime.now().difference(last).inSeconds;
-        total += elapsed < 0 ? 0 : elapsed;
+        total += clampedElapsedSeconds(lastResumedAt: last, now: DateTime.now());
       }
 
       // Never cancel on a short count: the phone clock may simply run behind
