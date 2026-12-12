@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hackathon/core/contracts/dev_fixture.dart';
+import 'support/fake_backend.dart';
 
 // Checks the fixture honours the contract the UI relies on, so the Firebase
 // implementation can be held to the same behaviour.

@@ -13,9 +13,9 @@ competition at COMSATS Abbottabad.
 |---|---|---|
 | Focus timer | 25, 45 or 60 minute sessions with start, pause, resume and cancel | Built |
 | Dashboard | Today's minutes against the daily goal, sessions today, lifetime points, first-session badge, editable goal | Built |
-| Accounts | Email and password sign-in, sign-out | In progress (Danial) |
-| Nearby places | Libraries, study centres and cafés near you, sorted by distance, with search and category filters | In progress (Haseeb) |
-| Favourites and reviews | Save places, rate and review them | In progress (Danial) |
+| Accounts | Email and password or Google sign-in, registration, sign-out | Built |
+| Nearby places | Libraries, study centres and cafés near you, sorted by distance, with search and category filters | Built |
+| Favourites and reviews | Save places, rate and review them | Built |
 
 ## Setup
 
@@ -80,9 +80,11 @@ lib/
   data/firebase/            Firestore implementations of the contracts (Danial)
 ```
 
-Screens depend only on the interfaces in `lib/core/contracts/contracts.dart`
-(`AuthService`, `ProfileRepository`, `SessionRepository`), provided through
-`provider` in `lib/app/app.dart`. The Firebase implementations plug in there.
+The focus and progress screens depend only on the interfaces in
+`lib/core/contracts/contracts.dart` (`AuthService`, `ProfileRepository`,
+`SessionRepository`). `lib/app/firebase_backend.dart` adapts the Firestore
+repositories in `lib/data/firebase/` to them, and connects favourites to the
+places screens. Tests swap in an in-memory backend instead.
 
 ### Data model (Cloud Firestore)
 
@@ -108,8 +110,18 @@ Screens depend only on the interfaces in `lib/core/contracts/contracts.dart`
   same session twice credits it once.
 - Only one session can be active per account.
 
-_To be completed by Danial: where these checks are enforced on the backend
-(Cloud Functions or Firestore transactions and rules)._
+There are no Cloud Functions. The checks run in Firestore transactions
+(`lib/data/firebase/session_repository.dart`) and are enforced by the security
+rules (`firestore.rules`):
+
+- A session can be marked complete only when the server's clock shows its
+  planned length has passed since it started, so moving the phone's clock
+  ahead does not help.
+- A completed session's points must equal its planned minutes, and a profile's
+  points can only go up, by at most 120 per write.
+- Starting a session checks the active-session record in the same
+  transaction, so a second device cannot start another.
+- Points and session results can't be written outside these rules.
 
 ### Daily progress
 
@@ -123,19 +135,23 @@ flutter analyze
 flutter test
 ```
 
-Unit tests cover the timer states, the day boundary and goal cap, and the
-reward rules (exactly-once credit, no early completion, nothing for cancelled
-sessions, one active session). Widget tests cover navigation and daily-goal
-validation.
+Unit tests cover the timer states, the day boundary and goal cap, the reward
+rules (exactly-once credit, no early completion, nothing for cancelled
+sessions, one active session), sign-in validation, clock-skew handling and
+places parsing, filtering and sorting. Widget tests cover navigation, daily-goal
+validation and the places list. Backend tests use an in-memory stand-in
+(`test/support/fake_backend.dart`); the Firestore rules are tested by hand.
 
 ## Known limitations
 
-- **Temporary backend.** Until the Firebase layer is merged, the app runs on an
-  in-memory stand-in (`lib/core/contracts/dev_fixture.dart`) that saves
-  nothing between launches. It will be removed before submission.
+- **Needs a connection.** Sign-in, progress, favourites and reviews are stored
+  in Cloud Firestore, and nearby places need the Overpass API.
 - **Attention can't be proven.** The app can tell when it leaves the
-  foreground, but not whether the user is studying. A modified client could
-  report false lifecycle events; server-side checks limit what that can gain.
+  foreground, but not whether the user is studying.
+- **Paused time is counted on the phone.** Without Cloud Functions, the
+  running time saved with a session is calculated by the app. The server's
+  clock check stops a session finishing early, but a modified app could hide
+  pauses. Server functions would close this gap.
 - **Android only.** Firebase is configured for Android, and the APK is the
   target build.
 

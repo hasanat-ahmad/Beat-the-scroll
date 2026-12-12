@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/contracts/contracts.dart';
+import '../features/auth/login_screen.dart';
 import '../features/focus/focus_controller.dart';
 import 'home_shell.dart';
-import 'theme.dart';
 import 'widgets/error_view.dart';
 import 'widgets/loading_view.dart';
 
-/// Shows the signed-in app, or the sign-in flow, from Danial's auth state.
+/// Shows the signed-in app, or Danial's sign-in flow, from the auth state.
 class AuthGate extends StatefulWidget {
-  const AuthGate({super.key});
+  const AuthGate({super.key, this.signedOut = const LoginScreen()});
+
+  /// Shown while nobody is signed in.
+  final Widget signedOut;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -45,12 +48,15 @@ class _AuthGateState extends State<AuthGate> {
           return const Scaffold(body: LoadingView());
         }
         final user = snap.data;
-        if (user == null) return const _SignedOut();
+        if (user == null) return widget.signedOut;
 
         // One focus controller per signed-in user, so a new account never
         // inherits another's session.
         return ChangeNotifierProvider<FocusController>(
           key: ValueKey(user.uid),
+          // Created at sign-in, not when Focus is first opened, so a session
+          // left over from a previous run is reconciled straight away.
+          lazy: false,
           create: (context) =>
               FocusController(context.read<SessionRepository>())..init(),
           child: const HomeShell(),
@@ -60,23 +66,3 @@ class _AuthGateState extends State<AuthGate> {
   }
 }
 
-/// TODO(danial): replace with the login/register screens.
-class _SignedOut extends StatelessWidget {
-  const _SignedOut();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(Space.lg),
-          child: Text(
-            'You are signed out.',
-            style: theme.textTheme.bodyLarge,
-          ),
-        ),
-      ),
-    );
-  }
-}

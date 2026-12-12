@@ -6,6 +6,7 @@ import '../../app/theme.dart';
 import '../../app/widgets/error_view.dart';
 import '../../app/widgets/loading_view.dart';
 import '../../core/contracts/contracts.dart';
+import '../focus/focus_controller.dart';
 import 'daily_progress.dart';
 
 /// Home tab: today's minutes against the daily goal, sessions, points and the
@@ -37,10 +38,58 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _retry() => setState(_subscribe);
 
+  Future<void> _confirmSignOut() async {
+    final auth = context.read<AuthService>();
+    final focus = context.read<FocusController>();
+    final messenger = ScaffoldMessenger.of(context);
+    final signOut = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+          'Your progress is saved to your account. A session in progress '
+          'is paused.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Stay signed in'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (signOut != true) return;
+    try {
+      await focus.pause();
+      await auth.signOut();
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text("Couldn't sign out. Check your connection and try "
+              'again.'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Today')),
+      appBar: AppBar(
+        title: const Text('Today'),
+        actions: [
+          IconButton(
+            tooltip: 'Sign out',
+            icon: const Icon(Icons.logout),
+            onPressed: _confirmSignOut,
+          ),
+          const SizedBox(width: Space.sm),
+        ],
+      ),
       body: StreamBuilder<UserProfile>(
         stream: _profile,
         builder: (context, profileSnap) => StreamBuilder<List<FocusSession>>(

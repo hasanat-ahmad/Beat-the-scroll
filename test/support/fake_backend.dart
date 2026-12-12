@@ -1,12 +1,12 @@
-// DEVELOPMENT ONLY. Remove before submission (plan sections 1 and 9).
+// TEST ONLY. In-memory backend for unit and widget tests.
 //
-// An in-memory stand-in for Danial's Firebase layer, so the focus and
-// progress screens can be built and tested before it lands. It is not
+// An in-memory stand-in for the Firebase layer, so the focus and
+// progress screens can be tested without a network. It is not
 // evidence that the backend works, and nothing here is persisted.
 
 import 'dart:async';
 
-import 'contracts.dart';
+import 'package:hackathon/core/contracts/contracts.dart';
 
 class DevFixtureBackend
     implements AuthService, ProfileRepository, SessionRepository {

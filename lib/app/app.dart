@@ -2,29 +2,30 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/contracts/contracts.dart';
-import '../core/contracts/dev_fixture.dart';
 import 'auth_gate.dart';
+import 'firebase_backend.dart';
 import 'theme.dart';
 
-class BeatTheScrollApp extends StatefulWidget {
-  const BeatTheScrollApp({super.key});
+class BeatTheScrollApp extends StatelessWidget {
+  /// Uses the Firebase backend unless tests pass their own.
+  const BeatTheScrollApp({
+    super.key,
+    this.auth = const FirebaseAuthService(),
+    this.profiles = const FirebaseProfileRepository(),
+    this.sessions = const FirebaseSessionRepository(),
+  });
 
-  @override
-  State<BeatTheScrollApp> createState() => _BeatTheScrollAppState();
-}
-
-class _BeatTheScrollAppState extends State<BeatTheScrollApp> {
-  // TODO(danial): replace with the Firebase implementations from
-  // lib/data/firebase/ when they land. The development fixture must not ship.
-  final _backend = DevFixtureBackend();
+  final AuthService auth;
+  final ProfileRepository profiles;
+  final SessionRepository sessions;
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        Provider<AuthService>.value(value: _backend),
-        Provider<ProfileRepository>.value(value: _backend),
-        Provider<SessionRepository>.value(value: _backend),
+        Provider<AuthService>.value(value: auth),
+        Provider<ProfileRepository>.value(value: profiles),
+        Provider<SessionRepository>.value(value: sessions),
       ],
       child: MaterialApp(
         title: 'Beat the Scroll',

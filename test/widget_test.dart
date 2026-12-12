@@ -2,9 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hackathon/app/app.dart';
 
+import 'support/fake_backend.dart';
+
+Widget _app() {
+  final backend = DevFixtureBackend();
+  return BeatTheScrollApp(
+    auth: backend,
+    profiles: backend,
+    sessions: backend,
+  );
+}
+
 void main() {
   testWidgets('opens on the dashboard and switches to Focus', (tester) async {
-    await tester.pumpWidget(const BeatTheScrollApp());
+    await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
 
     expect(find.text('Today'), findsOneWidget);
@@ -18,7 +29,7 @@ void main() {
   });
 
   testWidgets('daily goal must be a positive number', (tester) async {
-    await tester.pumpWidget(const BeatTheScrollApp());
+    await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Edit'));

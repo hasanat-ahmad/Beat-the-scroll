@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../data/firebase/favourites_repository.dart';
+import '../features/favourites/favourites_screen.dart';
 import '../features/focus/focus_screen.dart';
+import '../features/places/nearby_places_screen.dart';
+import '../features/places/place_details_screen.dart';
 import '../features/progress/dashboard_screen.dart';
-import 'theme.dart';
+import '../features/reviews/review_section.dart';
+import 'firebase_backend.dart';
 
 /// The signed-in app: four tabs (plan section 2).
 class HomeShell extends StatefulWidget {
@@ -16,30 +21,66 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  static const _favourites = FirebasePlaceFavourites();
+
   int _index = HomeShell.homeTab;
 
-  void _go(int index) => setState(() => _index = index);
+  /// Tabs are built the first time they are opened, so Places does not ask
+  /// for location until the user goes there.
+  final _opened = <int>{HomeShell.homeTab};
+
+  void _go(int index) => setState(() {
+        _index = index;
+        _opened.add(index);
+      });
+
+  static Widget _reviews(String placeId) => ReviewSection(placeId: placeId);
+
+  Future<void> _openFavourite(String placeId) async {
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final saved = await FavouritesRepository.instance.watchFavourites().first;
+      final match = saved.where((f) => f.placeId == placeId);
+      if (match.isEmpty) return;
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => PlaceDetailsScreen(
+            place: FirebasePlaceFavourites.toPlace(match.first),
+            favourites: _favourites,
+            reviewBuilder: _reviews,
+          ),
+        ),
+      );
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text("Couldn't open that place. Check your connection "
+              'and try again.'),
+        ),
+      );
+    }
+  }
+
+  Widget _tab(int index) {
+    if (!_opened.contains(index)) return const SizedBox.shrink();
+    return switch (index) {
+      0 => DashboardScreen(onStartFocus: () => _go(HomeShell.focusTab)),
+      1 => const FocusScreen(),
+      2 => const NearbyPlacesScreen(
+            favourites: _favourites,
+            reviewBuilder: _reviews,
+          ),
+      _ => FavouritesScreen(onOpenPlace: _openFavourite),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
         index: _index,
-        children: [
-          DashboardScreen(onStartFocus: () => _go(HomeShell.focusTab)),
-          const FocusScreen(),
-          // TODO(haseeb): replace with the nearby places screen.
-          const _ComingSoon(
-            title: 'Places',
-            message: 'Libraries, study centres and cafés near you '
-                'will be listed here.',
-          ),
-          // TODO(danial): replace with My Favourites.
-          const _ComingSoon(
-            title: 'Favourites',
-            message: 'Places you save will be listed here.',
-          ),
-        ],
+        children: [for (var i = 0; i < 4; i++) _tab(i)],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
@@ -66,34 +107,6 @@ class _HomeShellState extends State<HomeShell> {
             label: 'Favourites',
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Placeholder until a teammate's screen is merged.
-class _ComingSoon extends StatelessWidget {
-  const _ComingSoon({required this.title, required this.message});
-
-  final String title;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(Space.lg),
-          child: Text(
-            message,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
       ),
     );
   }
