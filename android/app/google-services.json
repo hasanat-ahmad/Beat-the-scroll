@@ -12,7 +12,20 @@
           "package_name": "com.example.hackathon"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "766728060928-it9e67nfnurhpmf5dgqf28h9g89f2fnu.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.hackathon",
+            "certificate_hash": "e82672046eb16095143bc164a77c90da8d4fa23e"
+          }
+        },
+        {
+          "client_id": "766728060928-ga3gq9bobjeckhtt9jfvns4nk744fh8e.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyD35iFa51618cQGcgY-1B4JfnZRr53hAB8"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "766728060928-ga3gq9bobjeckhtt9jfvns4nk744fh8e.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
