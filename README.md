@@ -46,8 +46,23 @@ No service-account keys are committed, and none are needed to run the app.
 
 ### Places API configuration
 
-_To be completed by Haseeb: which provider, how to supply the key, and any
-quota or category limits._
+Nearby places come from [OpenStreetMap](https://www.openstreetmap.org/copyright)
+through an Overpass API instance. No API key is needed. The app sends the
+device's coordinates and searches within 3 km; distances are straight-line
+estimates.
+
+The default endpoint is [Dresel Systems Overpass for Asia](https://ovp.dresel.systems/turbo/),
+which covers Pakistan. To use another approved Overpass instance:
+
+```bash
+flutter run --dart-define=OVERPASS_URL=https://your-host/api/interpreter
+```
+
+The provider must be confirmed with the organisers before submission.
+
+Limits: OpenStreetMap coverage varies by area. Study centres are matched on
+tutoring, test-prep, training and education-centre tags. Addresses and opening
+hours appear only where they are mapped, and OpenStreetMap has no ratings.
 
 ## Architecture
 
