@@ -1,0 +1,7 @@
+# Flutter platform templates for targets this app does not ship.
+# Excluded from GitHub's language statistics; the app targets Android.
+windows/** linguist-vendored
+linux/** linguist-vendored
+macos/** linguist-vendored
+web/** linguist-vendored
+ios/** linguist-vendored
