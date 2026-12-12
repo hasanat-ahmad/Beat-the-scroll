@@ -1,0 +1,179 @@
+rules_version = '2';
+
+// Beat the Scroll - Firestore security rules.
+//
+// Model:
+//   users/{uid}                              profile (owner only)
+//   users/{uid}/sessions/{sessionId}          focus sessions (owner only)
+//   users/{uid}/private/activeSession         single in-progress session
+//   users/{uid}/favourites/{placeId}          saved places
+//   places/{placeId}/reviews/{uid}            one review per user per place
+//
+// Known limitation: without Cloud Functions, points are credited by the
+// client transaction. Rules bound what can be written but cannot fully prove
+// honest elapsed time; see team plan section 5.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isInt(v) { return v is int; }
+    function isNum(v) { return v is int || v is float; }
+
+    // ---------- users ----------
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasAll(
+             ['displayName', 'dailyGoalMinutes', 'totalPoints', 'createdAt'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName.size() <= 50
+        && isInt(request.resource.data.dailyGoalMinutes)
+        && request.resource.data.dailyGoalMinutes >= 1
+        && request.resource.data.dailyGoalMinutes <= 1440
+        && isInt(request.resource.data.totalPoints)
+        && request.resource.data.totalPoints == 0
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if isOwner(uid)
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName.size() <= 50
+        && isInt(request.resource.data.dailyGoalMinutes)
+        && request.resource.data.dailyGoalMinutes >= 1
+        && request.resource.data.dailyGoalMinutes <= 1440
+        && isInt(request.resource.data.totalPoints)
+        && request.resource.data.totalPoints >= resource.data.totalPoints
+        // A single session can award at most 120 points.
+        && request.resource.data.totalPoints - resource.data.totalPoints <= 120
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if false;
+
+      // ---------- sessions ----------
+      match /sessions/{sessionId} {
+        allow read: if isOwner(uid);
+
+        allow create: if isOwner(uid)
+          && request.resource.data.keys().hasAll(
+               ['durationSeconds', 'runningSeconds', 'status', 'awardedPoints',
+                'startedAt', 'completedAt'])
+          && isInt(request.resource.data.durationSeconds)
+          && request.resource.data.durationSeconds >= 60
+          && request.resource.data.durationSeconds <= 7200
+          && request.resource.data.runningSeconds == 0
+          && request.resource.data.status == 'running'
+          && request.resource.data.awardedPoints == 0
+          && request.resource.data.startedAt == request.time
+          && request.resource.data.completedAt == null;
+
+        allow update: if isOwner(uid)
+          // Immutable fields.
+          && request.resource.data.durationSeconds == resource.data.durationSeconds
+          && request.resource.data.startedAt == resource.data.startedAt
+          // Finished sessions can never change again (exactly-once).
+          && resource.data.status != 'completed'
+          && resource.data.status != 'cancelled'
+          && request.resource.data.status in ['running', 'paused', 'completed', 'cancelled']
+          && isInt(request.resource.data.runningSeconds)
+          && request.resource.data.runningSeconds >= 0
+          && isInt(request.resource.data.awardedPoints)
+          && request.resource.data.awardedPoints >= 0
+          && (
+            // Still in progress: no points yet.
+            (request.resource.data.status in ['running', 'paused']
+              && request.resource.data.awardedPoints == 0
+              && request.resource.data.completedAt == null)
+            ||
+            // Completed: points equal planned minutes, only after the full
+            // planned duration actually elapsed.
+            (request.resource.data.status == 'completed'
+              && request.resource.data.runningSeconds >= request.resource.data.durationSeconds
+              && request.resource.data.awardedPoints == request.resource.data.durationSeconds / 60
+              && request.resource.data.completedAt == request.time)
+            ||
+            // Cancelled: never any points.
+            (request.resource.data.status == 'cancelled'
+              && request.resource.data.awardedPoints == 0
+              && request.resource.data.completedAt == request.time)
+          );
+
+        allow delete: if false;
+      }
+
+      // ---------- private/activeSession ----------
+      match /private/{docId} {
+        allow read, delete: if isOwner(uid) && docId == 'activeSession';
+
+        allow create, update: if isOwner(uid) && docId == 'activeSession'
+          && request.resource.data.keys().hasAll(
+               ['sessionId', 'state', 'lastResumedAt', 'accumulatedSeconds'])
+          && request.resource.data.sessionId is string
+          && request.resource.data.state in ['running', 'paused']
+          && isInt(request.resource.data.accumulatedSeconds)
+          && request.resource.data.accumulatedSeconds >= 0
+          && (request.resource.data.lastResumedAt == request.time
+              || request.resource.data.lastResumedAt == null);
+      }
+
+      // ---------- favourites ----------
+      match /favourites/{placeId} {
+        allow read, delete: if isOwner(uid);
+
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasAll(
+               ['name', 'address', 'category', 'savedAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 200
+          && request.resource.data.address is string
+          && request.resource.data.address.size() <= 500
+          && request.resource.data.category is string
+          && request.resource.data.category.size() <= 50
+          && (!('latitude' in request.resource.data.keys())
+              || request.resource.data.latitude == null
+              || (isNum(request.resource.data.latitude)
+                  && request.resource.data.latitude >= -90
+                  && request.resource.data.latitude <= 90))
+          && (!('longitude' in request.resource.data.keys())
+              || request.resource.data.longitude == null
+              || (isNum(request.resource.data.longitude)
+                  && request.resource.data.longitude >= -180
+                  && request.resource.data.longitude <= 180))
+          && request.resource.data.savedAt == request.time;
+      }
+    }
+
+    // ---------- reviews ----------
+    match /places/{placeId}/reviews/{uid} {
+      allow read: if signedIn();
+
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['uid', 'rating', 'text', 'updatedAt'])
+        && request.resource.data.uid == uid
+        && isInt(request.resource.data.rating)
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 500
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isOwner(uid);
+    }
+
+    // Deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
