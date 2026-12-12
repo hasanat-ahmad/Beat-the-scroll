@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "766728060928-ms3ksif10se8ql1qn3v4knjvehv3g96a.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.hackathon",
+            "certificate_hash": "13f92816fd0f888b2355d682464ba797140f6578"
+          }
+        },
+        {
           "client_id": "766728060928-ga3gq9bobjeckhtt9jfvns4nk744fh8e.apps.googleusercontent.com",
           "client_type": 3
         }
