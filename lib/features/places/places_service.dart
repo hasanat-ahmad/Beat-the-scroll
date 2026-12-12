@@ -22,7 +22,7 @@ class PlacesService {
           Uri.parse(
             const String.fromEnvironment(
               'OVERPASS_URL',
-              defaultValue: 'https://overpass.private.coffee/api/interpreter',
+              defaultValue: 'https://ovp.dresel.systems/api-as/interpreter',
             ),
           );
 
@@ -58,7 +58,14 @@ class PlacesService {
 
     try {
       final response = await _client
-          .get(request, headers: {'Accept': 'application/json'})
+          .get(
+            request,
+            headers: {
+              'Accept': 'application/json',
+              'User-Agent':
+                  'BeatTheScroll/1.0 (+https://github.com/hasanat-ahmad/Hackathon)',
+            },
+          )
           .timeout(const Duration(seconds: 22));
 
       if (response.statusCode == 429) {

@@ -23,8 +23,8 @@ and allow location access. The screen sends the current coordinates to Overpass
 and searches within 3 km. Distances are straight-line estimates. Pull down or
 tap refresh to get a fresh location and results.
 
-The development endpoint is [Private.coffee Overpass](https://overpass.private.coffee/).
-It does not require an API key. For another approved Overpass instance, run
+The development endpoint is [Dresel Systems Overpass for Asia](https://ovp.dresel.systems/turbo/).
+It covers Pakistan and does not require an API key. For another approved Overpass instance, run
 `flutter run --dart-define=OVERPASS_URL=https://your-host/api/interpreter`.
 Confirm the provider with the organizers before using it for submission.
 
