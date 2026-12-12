@@ -30,8 +30,7 @@ class BeatTheScrollApp extends StatelessWidget {
       child: MaterialApp(
         title: 'Beat the Scroll',
         debugShowCheckedModeBanner: false,
-        theme: buildLightTheme(),
-        darkTheme: buildDarkTheme(),
+        theme: buildTheme(),
         home: const AuthGate(),
       ),
     );

@@ -5,9 +5,10 @@ import '../../app/theme.dart';
 import '../../app/widgets/loading_view.dart';
 import 'focus_controller.dart';
 import 'focus_timer.dart';
+import 'timer_dial.dart';
 
-/// Focus tab: choose 25, 45 or 60 minutes, then start, pause, resume,
-/// complete or cancel.
+/// Focus tab: set a length with the hours and minutes sliders, then start,
+/// pause, resume, complete or cancel. The dial shows the time left.
 class FocusScreen extends StatelessWidget {
   const FocusScreen({super.key});
 
@@ -15,10 +16,11 @@ class FocusScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final focus = context.watch<FocusController>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Focus')),
-      body: focus.restoring
-          ? const LoadingView(message: 'Checking for an unfinished session')
-          : _FocusBody(focus: focus),
+      body: SafeArea(
+        child: focus.restoring
+            ? const LoadingView(message: 'Checking for an unfinished session')
+            : _FocusBody(focus: focus),
+      ),
     );
   }
 }
@@ -31,86 +33,105 @@ class _FocusBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
     final timer = focus.timer;
     final phase = focus.phase;
-    final showing = phase == FocusPhase.idle ? focus.selected : timer.remaining;
+    final idle = phase == FocusPhase.idle;
+    final showing = idle ? focus.selected : timer.remaining;
+    final length = idle ? focus.selected : timer.planned;
 
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xl),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: constraints.maxHeight - Space.sm - Space.xl,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final dial = (constraints.maxWidth - 2 * Space.page)
+                  .clamp(160.0, 240.0);
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  Space.page, Space.xl, Space.page, Space.lg,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      idle ? 'New session' : '${formatLength(length)} session',
+                      style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                    ),
+                    const SizedBox(height: Space.xs),
+                    Text('Focus', style: theme.textTheme.headlineMedium),
+                    const SizedBox(height: Space.xl),
+                    Center(
+                      child: SizedBox(
+                        width: dial,
+                        child: TimerDial(left: showing, length: length),
+                      ),
+                    ),
+                    const SizedBox(height: Space.xl - 4),
+                    Semantics(
+                      label: '${_spoken(showing)} '
+                          '${idle ? 'session length' : 'remaining'}',
+                      excludeSemantics: true,
+                      child: Text(
+                        _clock(showing),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.displayLarge,
+                      ),
+                    ),
+                    const SizedBox(height: Space.sm - 2),
+                    Text(
+                      _status(phase),
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                    ),
+                    if (idle) ...[
+                      const SizedBox(height: Space.lg),
+                      _DurationPicker(focus: focus),
+                    ],
+                    if (phase == FocusPhase.completed) ...[
+                      const SizedBox(height: Space.lg),
+                      _Result(points: focus.awardedPoints ?? 0),
+                    ],
+                    if (focus.error != null || focus.notice != null) ...[
+                      const SizedBox(height: Space.md),
+                      if (focus.error != null)
+                        _Message(text: focus.error!, isError: true)
+                      else
+                        _Message(text: focus.notice!),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Space.page, Space.sm, Space.page, Space.md,
           ),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // The length can only be chosen before a session starts; after
-              // that, say which length is underway.
-              if (phase == FocusPhase.idle)
-                _DurationPicker(focus: focus)
-              else
-                SizedBox(
-                  height: 48,
-                  child: Center(
-                    child: Text(
-                      '${formatLength(timer.planned)} session',
-                      style: theme.textTheme.titleMedium,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: Space.xxl),
-              Semantics(
-                label: '${_spoken(showing)} remaining',
-                liveRegion: false,
-                excludeSemantics: true,
-                child: Text(
-                  _clock(showing),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.displayLarge,
-                ),
-              ),
-              const SizedBox(height: Space.sm),
-              Text(
-                _status(phase),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: Space.lg),
-              LinearProgressIndicator(
-                value: phase == FocusPhase.idle ? 0 : timer.fraction,
-              ),
-              const SizedBox(height: Space.xl),
-              if (focus.error != null)
-                _Message(text: focus.error!, isError: true)
-              else if (focus.notice != null)
-                _Message(text: focus.notice!),
-              if (phase == FocusPhase.completed)
-                _Result(points: focus.awardedPoints ?? 0),
-              const SizedBox(height: Space.lg),
               _Actions(focus: focus),
-              const SizedBox(height: Space.xl),
+              const SizedBox(height: Space.sm + 2),
               Text(
-                "Leaving the app pauses your session. Time away doesn't count, "
-                'and points are added only when a full session is confirmed.',
+                'Leaving the app pauses the session. Points are added only '
+                'when a full session is confirmed.',
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: theme.textTheme.bodySmall?.copyWith(color: muted),
               ),
             ],
           ),
         ),
-      ),
+      ],
     );
   }
 
   static String _status(FocusPhase phase) => switch (phase) {
-        FocusPhase.idle => 'Ready when you are',
-        FocusPhase.running => 'Focusing',
+        FocusPhase.idle => 'Set the length below',
+        FocusPhase.running => 'left',
         FocusPhase.paused => 'Paused',
         FocusPhase.completing => 'Confirming your session',
         FocusPhase.completed => 'Session complete',
@@ -379,31 +400,12 @@ class _Result extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Semantics(
       liveRegion: true,
-      label: '$points points added',
-      excludeSemantics: true,
-      child: Center(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.tertiary,
-            borderRadius: BorderRadius.circular(Radii.bar),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Space.md,
-              vertical: Space.sm,
-            ),
-            child: Text(
-              '+$points points',
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.onTertiary,
-                fontFeatures: tabularFigures,
-              ),
-            ),
-          ),
-        ),
+      child: Text(
+        '$points ${points == 1 ? 'point' : 'points'} added',
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.titleMedium,
       ),
     );
   }

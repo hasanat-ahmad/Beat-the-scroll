@@ -82,31 +82,68 @@ class _HomeShellState extends State<HomeShell> {
         index: _index,
         children: [for (var i = 0; i < 4; i++) _tab(i)],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: _go,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.today_outlined),
-            selectedIcon: Icon(Icons.today),
-            label: 'Home',
+      bottomNavigationBar: _TabBar(
+        key: const ValueKey('tab-bar'),
+        selected: _index,
+        onSelect: _go,
+        labels: const ['Today', 'Focus', 'Places', 'Saved'],
+      ),
+    );
+  }
+}
+
+/// Text-only tabs under a thin rule (design C).
+class _TabBar extends StatelessWidget {
+  const _TabBar({
+    super.key,
+    required this.selected,
+    required this.onSelect,
+    required this.labels,
+  });
+
+  final int selected;
+  final ValueChanged<int> onSelect;
+  final List<String> labels;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 64,
+          child: Row(
+            children: [
+              for (var i = 0; i < labels.length; i++)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: i == selected,
+                    child: InkWell(
+                      onTap: () => onSelect(i),
+                      child: Center(
+                        child: Text(
+                          labels[i],
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight:
+                                i == selected ? FontWeight.w600 : FontWeight.w400,
+                            color: i == selected
+                                ? theme.colorScheme.onSurface
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.timer_outlined),
-            selectedIcon: Icon(Icons.timer),
-            label: 'Focus',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.place_outlined),
-            selectedIcon: Icon(Icons.place),
-            label: 'Places',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bookmark_border),
-            selectedIcon: Icon(Icons.bookmark),
-            label: 'Favourites',
-          ),
-        ],
+        ),
       ),
     );
   }

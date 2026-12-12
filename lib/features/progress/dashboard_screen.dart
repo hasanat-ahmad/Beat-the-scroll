@@ -79,45 +79,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Today'),
-        actions: [
-          IconButton(
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout),
-            onPressed: _confirmSignOut,
-          ),
-          const SizedBox(width: Space.sm),
-        ],
-      ),
-      body: StreamBuilder<UserProfile>(
-        stream: _profile,
-        builder: (context, profileSnap) => StreamBuilder<List<FocusSession>>(
-          stream: _sessions,
-          builder: (context, sessionsSnap) {
-            if (profileSnap.hasError || sessionsSnap.hasError) {
-              return ErrorView(
-                message: "Couldn't load your progress. "
-                    'Check your connection and try again.',
-                onRetry: _retry,
+      body: SafeArea(
+        child: StreamBuilder<UserProfile>(
+          stream: _profile,
+          builder: (context, profileSnap) => StreamBuilder<List<FocusSession>>(
+            stream: _sessions,
+            builder: (context, sessionsSnap) {
+              if (profileSnap.hasError || sessionsSnap.hasError) {
+                return ErrorView(
+                  message: "Couldn't load your progress. "
+                      'Check your connection and try again.',
+                  onRetry: _retry,
+                );
+              }
+              final profile = profileSnap.data;
+              final sessions = sessionsSnap.data;
+              if (profile == null || sessions == null) {
+                return const LoadingView();
+              }
+              final progress = DailyProgress.from(
+                sessions: sessions,
+                goalMinutes: profile.dailyGoalMinutes,
+                now: DateTime.now(),
               );
-            }
-            final profile = profileSnap.data;
-            final sessions = sessionsSnap.data;
-            if (profile == null || sessions == null) {
-              return const LoadingView();
-            }
-            final progress = DailyProgress.from(
-              sessions: sessions,
-              goalMinutes: profile.dailyGoalMinutes,
-              now: DateTime.now(),
-            );
-            return _DashboardBody(
-              profile: profile,
-              progress: progress,
-              onStartFocus: widget.onStartFocus,
-            );
-          },
+              return _DashboardBody(
+                profile: profile,
+                progress: progress,
+                onStartFocus: widget.onStartFocus,
+                onSignOut: _confirmSignOut,
+              );
+            },
+          ),
         ),
       ),
     );
@@ -129,96 +121,170 @@ class _DashboardBody extends StatelessWidget {
     required this.profile,
     required this.progress,
     required this.onStartFocus,
+    required this.onSignOut,
   });
 
   final UserProfile profile;
   final DailyProgress progress;
   final VoidCallback onStartFocus;
+  final VoidCallback onSignOut;
+
+  static const _weekdays = [
+    'Monday', 'Tuesday', 'Wednesday', 'Thursday',
+    'Friday', 'Saturday', 'Sunday',
+  ];
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final muted = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
+    final muted = theme.colorScheme.onSurfaceVariant;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.lg, Space.xl),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // The goal: the one bold element on this screen.
-        Semantics(
-          label: '${progress.minutesToday} of ${progress.goalMinutes} '
-              'minutes studied today',
-          excludeSemantics: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(
+              Space.page, Space.xl, Space.sm, Space.lg,
+            ),
             children: [
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: '${progress.minutesToday}',
-                      style: theme.textTheme.displaySmall,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _weekdays[DateTime.now().weekday - 1],
+                          style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                        ),
+                        const SizedBox(height: Space.xs),
+                        Text('Today', style: theme.textTheme.headlineMedium),
+                      ],
                     ),
-                    TextSpan(
-                      text: ' / ${progress.goalMinutes} min',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w500,
+                  ),
+                  IconButton(
+                    tooltip: 'Sign out',
+                    icon: Icon(Icons.logout, color: muted, size: 22),
+                    onPressed: onSignOut,
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: Space.page - Space.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: Space.xxl),
+                    Semantics(
+                      label: '${progress.minutesToday} of '
+                          '${progress.goalMinutes} minutes studied today',
+                      excludeSemantics: true,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                '${progress.minutesToday}',
+                                style: theme.textTheme.displayMedium,
+                              ),
+                              const SizedBox(width: Space.sm + 2),
+                              Flexible(
+                                child: Text(
+                                  'of ${progress.goalMinutes} minutes',
+                                  style: theme.textTheme.titleMedium
+                                      ?.copyWith(color: muted),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: Space.lg - 4),
+                          _GoalBlocks(fraction: progress.fraction),
+                        ],
                       ),
                     ),
+                    const SizedBox(height: Space.sm + 2),
+                    Text(
+                      progress.motivation,
+                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                    ),
+                    const SizedBox(height: Space.xxl - 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _Stat(
+                            value: '${progress.sessionsToday}',
+                            label: progress.sessionsToday == 1
+                                ? 'session today'
+                                : 'sessions today',
+                          ),
+                        ),
+                        Expanded(
+                          child: _Stat(
+                            value: '${profile.totalPoints}',
+                            label: 'points',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: Space.xl),
+                    const Divider(),
+                    _BadgeRow(earned: progress.hasFirstSession),
+                    const Divider(),
+                    _GoalRow(goalMinutes: profile.dailyGoalMinutes),
+                    const Divider(),
                   ],
                 ),
               ),
-              const SizedBox(height: Space.md),
-              LinearProgressIndicator(value: progress.fraction),
             ],
           ),
         ),
-        const SizedBox(height: Space.md),
-        Text(progress.motivation, style: muted),
-        const SizedBox(height: Space.lg),
-        FilledButton(
-          onPressed: onStartFocus,
-          child: const Text('Start a focus session'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Space.page, Space.sm, Space.page, Space.lg,
+          ),
+          child: FilledButton(
+            onPressed: onStartFocus,
+            child: const Text('Start focusing'),
+          ),
         ),
-        const SizedBox(height: Space.xl),
-        _StatRow(
-          sessions: progress.sessionsToday,
-          points: profile.totalPoints,
-        ),
-        const SizedBox(height: Space.lg),
-        const Divider(),
-        _BadgeRow(earned: progress.hasFirstSession),
-        const Divider(),
-        _GoalRow(goalMinutes: profile.dailyGoalMinutes),
-        const Divider(),
       ],
     );
   }
 }
 
-class _StatRow extends StatelessWidget {
-  const _StatRow({required this.sessions, required this.points});
+/// Today's goal as twelve blocks; filled ones are done. Orange, because they
+/// are time.
+class _GoalBlocks extends StatelessWidget {
+  const _GoalBlocks({required this.fraction});
 
-  final int sessions;
-  final int points;
+  final double fraction;
+
+  static const _count = 12;
 
   @override
   Widget build(BuildContext context) {
-    return IntrinsicHeight(
-      child: Row(
-        children: [
+    final scheme = Theme.of(context).colorScheme;
+    final filled = (fraction * _count).floor();
+    return Row(
+      children: [
+        for (var i = 0; i < _count; i++) ...[
+          if (i > 0) const SizedBox(width: Space.xs),
           Expanded(
-            child: _Stat(
-              value: '$sessions',
-              label: sessions == 1 ? 'session today' : 'sessions today',
+            child: Container(
+              height: 22,
+              decoration: BoxDecoration(
+                color: i < filled ? scheme.tertiary : AppColors.track,
+                borderRadius: BorderRadius.circular(Radii.block),
+              ),
             ),
           ),
-          const VerticalDivider(width: Space.xl),
-          Expanded(child: _Stat(value: '$points', label: 'lifetime points')),
         ],
-      ),
+      ],
     );
   }
 }
@@ -238,19 +304,37 @@ class _Stat extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            value,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontFeatures: tabularFigures,
-            ),
-          ),
-          const SizedBox(height: Space.xs),
+          Text(value, style: theme.textTheme.headlineSmall),
+          const SizedBox(height: 2),
           Text(
             label,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A plain label-and-value row between dividers.
+class _Row extends StatelessWidget {
+  const _Row({required this.label, required this.trailing});
+
+  final String label;
+  final Widget trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label, style: Theme.of(context).textTheme.bodyLarge),
+          ),
+          trailing,
         ],
       ),
     );
@@ -264,20 +348,17 @@ class _BadgeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: CircleAvatar(
-        backgroundColor: earned ? scheme.tertiary : scheme.outlineVariant,
-        foregroundColor:
-            earned ? scheme.onTertiary : scheme.onSurfaceVariant,
-        child: Icon(earned ? Icons.workspace_premium : Icons.lock_outline),
-      ),
-      title: const Text('First focus'),
-      subtitle: Text(
-        earned
-            ? 'Earned for completing your first session.'
-            : 'Complete one session to earn this badge.',
+    final theme = Theme.of(context);
+    return _Row(
+      label: 'First focus badge',
+      trailing: Text(
+        earned ? 'Earned' : 'Finish one session',
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: earned
+              ? theme.colorScheme.onSurface
+              : theme.colorScheme.onSurfaceVariant,
+          fontWeight: earned ? FontWeight.w500 : FontWeight.w400,
+        ),
       ),
     );
   }
@@ -313,14 +394,23 @@ class _GoalRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: const CircleAvatar(child: Icon(Icons.flag_outlined)),
-      title: const Text('Daily goal'),
-      subtitle: Text('$goalMinutes minutes of focused study'),
-      trailing: TextButton(
-        onPressed: () => _edit(context),
-        child: const Text('Edit'),
+    final theme = Theme.of(context);
+    return _Row(
+      label: 'Daily goal',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$goalMinutes min',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          TextButton(
+            onPressed: () => _edit(context),
+            child: const Text('Edit'),
+          ),
+        ],
       ),
     );
   }
