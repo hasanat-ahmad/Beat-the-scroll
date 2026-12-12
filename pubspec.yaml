@@ -41,6 +41,7 @@ dependencies:
   firebase_database: ^13.1.0
   firebase_analytics: ^13.1.0
   firebase_crashlytics: ^6.1.0
+  provider: ^6.1.6
 
 dev_dependencies:
   flutter_test:
