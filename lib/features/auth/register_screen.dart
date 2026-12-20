@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/privacy_policy.dart';
 import '../../data/firebase/auth_repository.dart';
 import 'auth_validators.dart';
 
@@ -116,6 +117,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             )
                           : const Text('Create account'),
                     ),
+                    const SizedBox(height: 8),
+                    const PrivacyPolicyLink(),
                   ],
                 ),
               ),

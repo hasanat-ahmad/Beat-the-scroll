@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/privacy_policy.dart';
 import '../../data/firebase/auth_repository.dart';
 import 'auth_validators.dart';
 import 'register_screen.dart';
@@ -182,6 +183,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                       child: const Text('New here? Create an account'),
                     ),
+                    const PrivacyPolicyLink(),
                   ],
                 ),
               ),
