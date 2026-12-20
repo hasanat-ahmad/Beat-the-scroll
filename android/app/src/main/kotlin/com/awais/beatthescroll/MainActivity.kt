@@ -1,4 +1,4 @@
-package com.example.hackathon
+package com.awais.beatthescroll
 
 import io.flutter.embedding.android.FlutterActivity
 
