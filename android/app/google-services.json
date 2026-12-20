@@ -1,49 +1,49 @@
 {
   "project_info": {
-    "project_number": "766728060928",
-    "project_id": "hackathon-39a09",
-    "storage_bucket": "hackathon-39a09.firebasestorage.app"
+    "project_number": "902016768893",
+    "project_id": "beat-the-scroll-7d0f9",
+    "storage_bucket": "beat-the-scroll-7d0f9.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:766728060928:android:24152684f7c970f75698e5",
+        "mobilesdk_app_id": "1:902016768893:android:59cf4867861722a77f4a14",
         "android_client_info": {
-          "package_name": "com.example.hackathon"
+          "package_name": "com.awais.beatthescroll"
         }
       },
       "oauth_client": [
         {
-          "client_id": "766728060928-it9e67nfnurhpmf5dgqf28h9g89f2fnu.apps.googleusercontent.com",
+          "client_id": "902016768893-e6pu35nsbqlbampdvr552sm3kusdp8ep.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.example.hackathon",
+            "package_name": "com.awais.beatthescroll",
             "certificate_hash": "e82672046eb16095143bc164a77c90da8d4fa23e"
           }
         },
         {
-          "client_id": "766728060928-ms3ksif10se8ql1qn3v4knjvehv3g96a.apps.googleusercontent.com",
+          "client_id": "902016768893-qeiuh1o3iumad4kel031mv43eploeqrn.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.example.hackathon",
+            "package_name": "com.awais.beatthescroll",
             "certificate_hash": "13f92816fd0f888b2355d682464ba797140f6578"
           }
         },
         {
-          "client_id": "766728060928-ga3gq9bobjeckhtt9jfvns4nk744fh8e.apps.googleusercontent.com",
+          "client_id": "902016768893-29jj6qjt9cbruft4qh67ashlike4p1bf.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyD35iFa51618cQGcgY-1B4JfnZRr53hAB8"
+          "current_key": "AIzaSyCwcp3FuJY2kn_NHeIr_TjN6-Mo_fwTwU4"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "766728060928-ga3gq9bobjeckhtt9jfvns4nk744fh8e.apps.googleusercontent.com",
+              "client_id": "902016768893-29jj6qjt9cbruft4qh67ashlike4p1bf.apps.googleusercontent.com",
               "client_type": 3
             }
           ]

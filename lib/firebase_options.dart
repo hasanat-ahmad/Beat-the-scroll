@@ -53,10 +53,11 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyD35iFa51618cQGcgY-1B4JfnZRr53hAB8',
-    appId: '1:766728060928:android:24152684f7c970f75698e5',
-    messagingSenderId: '766728060928',
-    projectId: 'hackathon-39a09',
-    storageBucket: 'hackathon-39a09.firebasestorage.app',
+    apiKey: 'AIzaSyCwcp3FuJY2kn_NHeIr_TjN6-Mo_fwTwU4',
+    appId: '1:902016768893:android:59cf4867861722a77f4a14',
+    messagingSenderId: '902016768893',
+    projectId: 'beat-the-scroll-7d0f9',
+    storageBucket: 'beat-the-scroll-7d0f9.firebasestorage.app',
   );
+
 }

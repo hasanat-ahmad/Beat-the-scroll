@@ -63,7 +63,7 @@ session is refused, because the leaderboard write is denied.
 Deploy them with an account that has access to the Firebase project:
 
 ```bash
-firebase deploy --only firestore:rules --project hackathon-39a09
+firebase deploy --only firestore:rules --project beat-the-scroll-7d0f9
 ```
 
 ### Places API configuration
