@@ -1,1 +1,33 @@
-{"firestore":{"rules":"firestore.rules"},"flutter":{"platforms":{"android":{"default":{"projectId":"hackathon-39a09","appId":"1:766728060928:android:24152684f7c970f75698e5","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"hackathon-39a09","configurations":{"android":"1:766728060928:android:24152684f7c970f75698e5"}}}}}}
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "beat-the-scroll-7d0f9",
+          "appId": "1:902016768893:android:59cf4867861722a77f4a14",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "beat-the-scroll-7d0f9",
+          "configurations": {
+            "android": "1:902016768893:android:59cf4867861722a77f4a14"
+          }
+        }
+      }
+    }
+  },
+  "hosting": {
+    "public": "hosting",
+    "cleanUrls": true,
+    "ignore": [
+      "firebase.json",
+      "**/.*"
+    ]
+  }
+}

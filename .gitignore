@@ -51,3 +51,6 @@ firebase-admin-key.json
 # Android build output
 /android/build/
 node_modules/
+
+# Firebase CLI deploy cache
+.firebase/
