@@ -88,7 +88,8 @@ service cloud.firestore {
             || validAward(uid))
         && request.resource.data.createdAt == resource.data.createdAt;
 
-      allow delete: if false;
+      // Account deletion. Creating it again starts from 0 points.
+      allow delete: if isOwner(uid);
 
       // ---------- sessions ----------
       // Written once, when the session ends. Never changed afterwards, so a
@@ -133,7 +134,11 @@ service cloud.firestore {
                    == get(userPath(uid)).data.totalPoints + request.resource.data.awardedPoints)
           );
 
-        allow update, delete: if false;
+        allow update: if false;
+
+        // Account deletion. A deleted session can't be uploaded again for
+        // points: it started before the profile's lastSessionEnd.
+        allow delete: if isOwner(uid);
       }
 
       // ---------- private/activeSession ----------
@@ -197,6 +202,11 @@ service cloud.firestore {
       allow delete: if isOwner(uid);
     }
 
+    // Finding a user's own reviews across places, to delete their account.
+    match /{path=**}/reviews/{reviewUid} {
+      allow read: if signedIn();
+    }
+
     // ---------- leaderboard ----------
     // Anyone signed in can read names and points. An entry must equal its
     // owner's profile after the write, so it can't claim extra points.
@@ -212,7 +222,8 @@ service cloud.firestore {
              == getAfter(userPath(uid)).data.totalPoints
         && request.resource.data.updatedAt == request.time;
 
-      allow delete: if false;
+      // Account deletion.
+      allow delete: if isOwner(uid);
     }
 
     // Deny everything else.
