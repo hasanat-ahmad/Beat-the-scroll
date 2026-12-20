@@ -52,6 +52,15 @@ class DevFixtureBackend
     _authCtrl.add(null);
   }
 
+  @override
+  bool get usesPassword => true;
+
+  @override
+  Future<void> deleteAccount({String? password}) async {
+    _sessions.clear();
+    await signOut();
+  }
+
   // Profile ----------------------------------------------------------------
 
   @override

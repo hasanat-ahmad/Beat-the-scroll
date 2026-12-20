@@ -118,6 +118,25 @@ class SessionResult {
 abstract interface class AuthService {
   Stream<AppUser?> authStateChanges();
   Future<void> signOut();
+
+  /// True if the user signs in with an email and password, so deleting the
+  /// account asks for the password; otherwise it asks Google again.
+  bool get usesPassword;
+
+  /// Confirms the user's identity ([password] for email accounts), then
+  /// permanently deletes their data and login. Needs a connection. Throws
+  /// [AccountDeletionException] with a message to show if it fails.
+  Future<void> deleteAccount({String? password});
+}
+
+/// Why deleting an account failed, in words the user can act on.
+class AccountDeletionException implements Exception {
+  const AccountDeletionException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 abstract interface class ProfileRepository {

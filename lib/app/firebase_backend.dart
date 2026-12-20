@@ -26,6 +26,13 @@ class FirebaseAuthService implements AuthService {
 
   @override
   Future<void> signOut() => AuthRepository.instance.signOut();
+
+  @override
+  bool get usesPassword => AuthRepository.instance.usesPassword;
+
+  @override
+  Future<void> deleteAccount({String? password}) =>
+      AuthRepository.instance.deleteAccount(password: password);
 }
 
 class FirebaseProfileRepository implements ProfileRepository {
