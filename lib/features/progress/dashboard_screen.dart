@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../app/privacy_policy.dart';
 import '../../app/theme.dart';
 import '../../app/widgets/error_view.dart';
 import '../../app/widgets/loading_view.dart';
@@ -105,6 +106,86 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _confirmDeleteAccount() async {
+    final auth = context.read<AuthService>();
+    final focus = context.read<FocusController>();
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete your account?'),
+        content: const Text(
+          'This permanently deletes your profile, focus sessions, points, '
+          "favourites, reviews and leaderboard entry. It can't be undone.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete account'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    String? password;
+    if (auth.usesPassword) {
+      password = await showDialog<String>(
+        context: context,
+        builder: (_) => const _PasswordDialog(),
+      );
+      if (password == null || !mounted) return;
+    }
+
+    focus.pause();
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: Space.md),
+              Expanded(child: Text('Deleting your account…')),
+            ],
+          ),
+        ),
+      ),
+    ));
+    try {
+      await auth.deleteAccount(password: password);
+      navigator.pop();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Your account has been deleted.')),
+      );
+    } on AccountDeletionException catch (e) {
+      navigator.pop();
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      navigator.pop();
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text("Couldn't delete your account. Check your "
+              'connection and try again.'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -137,6 +218,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 pendingUploads: _pending,
                 onStartFocus: widget.onStartFocus,
                 onSignOut: _confirmSignOut,
+                onDeleteAccount: _confirmDeleteAccount,
               );
             },
           ),
@@ -153,6 +235,7 @@ class _DashboardBody extends StatelessWidget {
     required this.pendingUploads,
     required this.onStartFocus,
     required this.onSignOut,
+    required this.onDeleteAccount,
   });
 
   final UserProfile profile;
@@ -160,6 +243,7 @@ class _DashboardBody extends StatelessWidget {
   final bool pendingUploads;
   final VoidCallback onStartFocus;
   final VoidCallback onSignOut;
+  final VoidCallback onDeleteAccount;
 
   static const _weekdays = [
     'Monday', 'Tuesday', 'Wednesday', 'Thursday',
@@ -196,10 +280,37 @@ class _DashboardBody extends StatelessWidget {
                       ],
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Sign out',
-                    icon: Icon(Icons.logout, color: muted, size: 22),
-                    onPressed: onSignOut,
+                  PopupMenuButton<_AccountAction>(
+                    tooltip: 'Account',
+                    icon: Icon(
+                      Icons.account_circle_outlined,
+                      color: muted,
+                      size: 26,
+                    ),
+                    onSelected: (action) => switch (action) {
+                      _AccountAction.privacy => openPrivacyPolicy(context),
+                      _AccountAction.signOut => onSignOut(),
+                      _AccountAction.delete => onDeleteAccount(),
+                    },
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: _AccountAction.privacy,
+                        child: Text('Privacy policy'),
+                      ),
+                      const PopupMenuItem(
+                        value: _AccountAction.signOut,
+                        child: Text('Sign out'),
+                      ),
+                      PopupMenuItem(
+                        value: _AccountAction.delete,
+                        child: Text(
+                          'Delete account',
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -553,6 +664,59 @@ class _GoalDialogState extends State<_GoalDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(onPressed: _save, child: const Text('Save goal')),
+      ],
+    );
+  }
+}
+
+enum _AccountAction { privacy, signOut, delete }
+
+/// Asks an email user for their password before deleting their account.
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog();
+
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_password.text.isEmpty) return;
+    Navigator.of(context).pop(_password.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Confirm your password'),
+      content: TextField(
+        controller: _password,
+        autofocus: true,
+        obscureText: true,
+        decoration: const InputDecoration(labelText: 'Password'),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.error,
+            foregroundColor: Theme.of(context).colorScheme.onError,
+          ),
+          onPressed: _submit,
+          child: const Text('Delete account'),
+        ),
       ],
     );
   }
